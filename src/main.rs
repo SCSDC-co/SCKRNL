@@ -3,7 +3,6 @@
 
 use crate::frame_allocator::FrameAllocator;
 use crate::mmu::PAGE;
-use alloc::vec;
 use alloc::vec::Vec;
 use core::arch::{asm, global_asm};
 use core::panic::PanicInfo;
@@ -30,11 +29,15 @@ global_asm!(include_str!("boot.s"));
 
 const NONE: Region = Region { base: 0, size: 0 };
 
-const HEAP_FRAMES: usize = 4096;
+const HEAP_FRAMES: usize = 16384;
 
 unsafe extern "C" {
     static __image_start: u8;
     static __image_end: u8;
+    static __text_start: u8;
+    static __text_end: u8;
+    static __rodata_start: u8;
+    static __rodata_end: u8;
 }
 
 #[allow(dead_code)]
@@ -219,6 +222,13 @@ fn init_mmu(fdt: &Fdt, image: (u64, u64), dtb_ptr: u64) -> FreeList {
 
     println!("Free: {} MiB", ranges.total() >> 20);
 
+    mmu::walk(map, &mut |va, size, d| {
+        assert!(
+            !(d & mmu::AP_RO == 0 && d & mmu::PXN == 0),
+            "W+X mapping at {va:#x} (+{size:#x})"
+        );
+    });
+
     unsafe {
         mmu::enable(map);
     }
@@ -280,7 +290,7 @@ pub extern "C" fn kmain(dtb_ptr: usize) -> ! {
     poweroff()
 }
 
-//#[cfg(feature = "fault-tests")]
+#[cfg(feature = "fault-tests")]
 #[allow(static_mut_refs)]
 fn test_fault(falloc: &mut FrameAllocator) {
     println!("Testing Exception");
@@ -354,7 +364,7 @@ fn test_fault(falloc: &mut FrameAllocator) {
     assert_eq!(
         start, end,
         "Leaks found. Start free memory: {start} bytes, end free memory: {end} bytes"
-    )
+    );
 }
 
 #[panic_handler]

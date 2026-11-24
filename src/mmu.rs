@@ -1,6 +1,10 @@
 use aarch64_cpu::{asm::barrier, registers::*};
 use core::arch::asm;
 
+use crate::{
+    __rodata_end, __rodata_start, __text_end, __text_start, frame_allocator::phys_to_virt,
+};
+
 pub const BLOCK_2M: u64 = 2 << 20;
 pub const PAGE: u64 = 4096;
 
@@ -12,12 +16,21 @@ const TABLE: u64 = 0b11;
 const AF: u64 = 1 << 10;
 const SH_INNER: u64 = 0b11 << 8;
 const SH_OUTER: u64 = 0b10 << 8;
-const PXN: u64 = 1 << 53;
+pub(crate) const PXN: u64 = 1 << 53;
 const UXN: u64 = 1 << 54;
 
-const NORMAL_RWX: u64 = VALID | (ATTR_NORMAL << 2) | SH_INNER | AF;
-const NORMAL_RW: u64 = NORMAL_RWX | PXN | UXN;
+const NORMAL_RW: u64 = VALID | (ATTR_NORMAL << 2) | SH_INNER | AF | PXN | UXN;
 const DEVICE: u64 = VALID | (ATTR_DEVICE << 2) | SH_OUTER | AF | PXN | UXN;
+
+const PAGE_DESC: u64 = 0b11;
+pub(crate) const AP_RO: u64 = 1 << 7;
+const NORMAL_PAGE: u64 = PAGE_DESC | (ATTR_NORMAL << 2) | SH_INNER | AF;
+
+const KTEXT: u64 = NORMAL_PAGE | AP_RO | UXN; // RX
+const KRODATA: u64 = NORMAL_PAGE | AP_RO | PXN | UXN; // RO
+const KDATA: u64 = NORMAL_PAGE | PXN | UXN; // RW
+
+pub(crate) const ADDR_MASK: u64 = 0x0000_ffff_ffff_f000;
 
 #[repr(C, align(4096))]
 pub struct Table([u64; 512]);
@@ -26,6 +39,9 @@ const MAX_L2: usize = 8;
 static mut ROOT: Table = Table([0; 512]);
 static mut L2: [Table; MAX_L2] = [const { Table([0; 512]) }; MAX_L2];
 static mut L2_USED: usize = 0;
+const MAX_L3: usize = 4;
+static mut L3: [Table; MAX_L3] = [const { Table([0; 512]) }; MAX_L3];
+static mut L3_USED: usize = 0;
 
 pub struct Region {
     pub base: u64,
@@ -197,23 +213,102 @@ pub fn trim_ram(ram: &mut [Region]) {
     }
 }
 
+unsafe fn table(pa: u64) -> &'static [u64; 512] {
+    unsafe { &*(phys_to_virt(pa) as *const [u64; 512]) }
+}
+
+pub fn attrs_for_page(pa: u64) -> u64 {
+    let (ts, te) = (&raw const __text_start as u64, &raw const __text_end as u64);
+    let (rs, re) = (
+        &raw const __rodata_start as u64,
+        &raw const __rodata_end as u64,
+    );
+    if pa >= ts && pa < te {
+        KTEXT
+    } else if pa >= rs && pa < re {
+        KRODATA
+    } else {
+        KDATA
+    }
+}
+
+pub fn walk(root: u64, f: &mut impl FnMut(u64, u64, u64)) {
+    unsafe {
+        for (i1, &d1) in table(root).iter().enumerate() {
+            if d1 & 1 == 0 {
+                continue;
+            }
+            let va1 = (i1 as u64) << 30;
+            if d1 & 2 == 0 {
+                f(va1, 1 << 30, d1);
+                continue;
+            }
+            for (i2, &d2) in table(d1 & ADDR_MASK).iter().enumerate() {
+                if d2 & 1 == 0 {
+                    continue;
+                }
+                let va2 = va1 | (i2 as u64) << 21;
+                if d2 & 2 == 0 {
+                    f(va2, 1 << 21, d2);
+                    continue;
+                }
+                for (i3, &d3) in table(d2 & ADDR_MASK).iter().enumerate() {
+                    if d3 & 3 == 3 {
+                        f(va2 | (i3 as u64) << 12, 1 << 12, d3);
+                    }
+                }
+            }
+        }
+    }
+}
+
+unsafe fn map_image_block(block_pa: u64) {
+    unsafe {
+        let slot =
+            l2_for(((block_pa >> 30) & 0x1ff) as usize).add(((block_pa >> 21) & 0x1ff) as usize);
+        assert!(slot.read() == 0, "image block already mapped");
+
+        let n = L3_USED;
+        assert!(n < MAX_L3, "out of L3 tables");
+        L3_USED = n + 1;
+        let l3 = (&raw mut L3).cast::<Table>().add(n).cast::<u64>();
+
+        for i in 0..512u64 {
+            let pa = block_pa + i * PAGE;
+            l3.add(i as usize).write(pa | attrs_for_page(pa));
+        }
+        slot.write(l3 as u64 | TABLE);
+    }
+}
+
 pub unsafe fn build_identity_map(ram: &[Region], devices: &[Region], image: (u64, u64)) -> u64 {
+    let (ts, te) = (&raw const __text_start as u64, &raw const __text_end as u64);
+    let (rs, re) = (
+        &raw const __rodata_start as u64,
+        &raw const __rodata_end as u64,
+    );
+
+    assert!(ts % 4096 == 0, "Text start is not aligned");
+    assert!(te % 4096 == 0, "Text end is not aligned");
+    assert!(rs % 4096 == 0, "Rodata start is not aligned");
+    assert!(re % 4096 == 0, "Rodata end is not aligned");
+
     for r in ram {
         if r.size == 0 {
             continue;
         }
-        let start = align_up(r.base, BLOCK_2M);
-        let end = align_down(r.base + r.size, BLOCK_2M);
-        if start < end {
-            unsafe {
-                map_blocks(start, end, |pa| {
-                    if pa < image.1 && pa + BLOCK_2M > image.0 {
-                        NORMAL_RWX
-                    } else {
-                        NORMAL_RW
-                    }
-                });
+        let (start, end) = (
+            align_up(r.base, BLOCK_2M),
+            align_down(r.base + r.size, BLOCK_2M),
+        );
+        let mut pa = start;
+        while pa < end {
+            if pa < image.1 && pa + BLOCK_2M > image.0 {
+                unsafe { map_image_block(pa) };
+            } else {
+                unsafe { map_blocks(pa, pa + BLOCK_2M, |_| NORMAL_RW) };
             }
+            pa += BLOCK_2M;
         }
     }
     for d in devices {
@@ -294,5 +389,16 @@ pub unsafe fn enable(root_table_phys: u64) {
     barrier::isb(barrier::SY);
 
     SCTLR_EL1.modify(SCTLR_EL1::I::Cacheable);
+    barrier::isb(barrier::SY);
+
+    let root = TTBR0_EL1.get() & ADDR_MASK;
+    walk(root, &mut |va, size, d| {
+        assert!(
+            !(d & AP_RO == 0 && d & PXN == 0),
+            "Found W+X mapping at {va:#x} (+{size:#x}) after mmu enable"
+        );
+    });
+
+    SCTLR_EL1.modify(SCTLR_EL1::WXN::SET);
     barrier::isb(barrier::SY);
 }
