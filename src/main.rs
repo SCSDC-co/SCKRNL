@@ -1,9 +1,9 @@
 #![no_std]
 #![no_main]
 
-use crate::frame_allocator::FrameAllocator;
+use crate::frame_allocator::phys_to_virt;
 use crate::mmu::PAGE;
-use alloc::vec::Vec;
+use crate::sched::wait;
 use core::arch::{asm, global_asm};
 use core::panic::PanicInfo;
 use fdt::Fdt;
@@ -13,10 +13,21 @@ use spinning_top::RawSpinlock;
 use talc::TalcLock;
 use talc::source::Manual;
 
+#[allow(unused_imports)]
+use alloc::vec;
+#[allow(unused_imports)]
+use alloc::vec::Vec;
+
 mod console;
 mod exceptions;
 mod frame_allocator;
+mod gic;
+mod irq;
 mod mmu;
+mod sched;
+mod sync;
+mod syscalls;
+mod thread;
 
 extern crate alloc;
 
@@ -24,6 +35,29 @@ extern crate alloc;
 static HEAP: TalcLock<RawSpinlock, Manual> = TalcLock::new(Manual);
 
 type FreeList = mmu::RangeSet<32>;
+
+#[macro_export]
+macro_rules! read_sys {
+    ($name:literal) => {{
+        let v: u64;
+        unsafe {
+            core::arch::asm!(concat!("mrs {}, ", $name), out(reg) v,
+                options(nomem, nostack, preserves_flags))
+        };
+        v
+    }};
+}
+
+#[macro_export]
+macro_rules! write_sys {
+    ($name:literal, $val:expr) => {{
+        let v: u64 = $val;
+        unsafe {
+            core::arch::asm!(concat!("msr ", $name, ", {}"), in(reg) v,
+                options(nostack, preserves_flags))
+        };
+    }};
+}
 
 global_asm!(include_str!("boot.s"));
 
@@ -236,9 +270,8 @@ fn init_mmu(fdt: &Fdt, image: (u64, u64), dtb_ptr: u64) -> FreeList {
     ranges
 }
 
-fn init_heap(frames: &mut FrameAllocator) {
-    let run = frames
-        .alloc_contiguous(HEAP_FRAMES, 512)
+fn init_heap() {
+    let run = frame_allocator::alloc_contiguous(HEAP_FRAMES, 512)
         .expect("no contiguous memory for the heap");
     let base = frame_allocator::phys_to_virt(run.addr);
     let size = HEAP_FRAMES * PAGE as usize;
@@ -248,6 +281,7 @@ fn init_heap(frames: &mut FrameAllocator) {
 #[unsafe(no_mangle)]
 #[allow(static_mut_refs)]
 pub extern "C" fn kmain(dtb_ptr: usize) -> ! {
+    #![allow(unreachable_code)]
     let el: u64;
     unsafe { asm!("mrs {}, CurrentEL", out(reg) el) };
 
@@ -265,19 +299,34 @@ pub extern "C" fn kmain(dtb_ptr: usize) -> ! {
     }
 
     let free = init_mmu(&fdt, image, dtb_ptr as u64);
+    let (gicr, _gicd) = gic::init_gic(&fdt);
 
-    #[allow(unused_mut)]
-    let mut falloc = FrameAllocator::new_dynamic(&free);
+    frame_allocator::new_dynamic(&free);
 
     assert_eq!(
-        falloc.free_frames(),
-        free.total() / mmu::PAGE - falloc.meta_pages() as u64
+        frame_allocator::free_frames(),
+        free.total() / mmu::PAGE - frame_allocator::meta_pages() as u64
     );
 
-    init_heap(&mut falloc);
+    init_heap();
 
     println!("Hello from SCKRNL!");
     println!("running at EL{}", (el >> 2) & 3);
+
+    gic::enable_interrupts();
+
+    let (intid, flags) = match gic::get_nstimer(&fdt) {
+        Ok(v) => v,
+        Err(_) => panic!("no usable timer node in the device tree"),
+    };
+    assert!((16..32).contains(&intid), "timer isn't a PPI");
+    println!("timer INTID {intid}, flags {flags:#x}");
+
+    sched::init();
+
+    sched::spawn(test_thread, 3).expect("Could not create thread 1");
+
+    sched::dump();
 
     #[cfg(feature = "fault-tests")]
     test_fault(&mut falloc);
@@ -285,31 +334,54 @@ pub extern "C" fn kmain(dtb_ptr: usize) -> ! {
     #[cfg(feature = "fault-tests")]
     println!("Back to kmain!");
 
+    sched::timer_init(intid, gicr);
+    unsafe { asm!("msr daifclr, #2", options(nostack, preserves_flags)) };
+    loop {
+        unsafe { asm!("msr daifclr, #2", options(nostack, preserves_flags)) };
+        aarch64_cpu::asm::wfi();
+    }
+
     println!("\nShutting down");
 
     poweroff()
 }
 
+extern "C" fn test_thread(_: u64) {
+    for i in 0..200u64 {
+        while sched::spawn(take_up_space, i).is_err() {
+            sched::wait(10);
+        }
+    }
+}
+
+extern "C" fn take_up_space(num: u64) {
+    wait(200);
+    println!("Thread {num} taking space up");
+}
+
 #[cfg(feature = "fault-tests")]
 #[allow(static_mut_refs)]
-fn test_fault(falloc: &mut FrameAllocator) {
+fn test_fault() {
     println!("Testing Exception");
     let reg: u64 = 0xF055F055F055F055;
     unsafe {
         asm!("brk #0xDEAD", in("x0") reg);
     }
 
-    let before = falloc.free_frames();
+    let before = frame_allocator::free_frames();
 
     println!("Current free frames: {}", before);
 
     println!("Allocating 512 contiguous frames");
-    let cont_pages = match falloc.alloc_contiguous(512, 512) {
+    let cont_pages = match frame_allocator::alloc_contiguous(512, 512) {
         Some(p) => p,
         None => panic!("Could not allocate frames"),
     };
 
-    println!("Free frames after allocation: {}", falloc.free_frames());
+    println!(
+        "Free frames after allocation: {}",
+        frame_allocator::free_frames()
+    );
 
     assert!(
         cont_pages.addr % 0x200000 == 0,
@@ -318,17 +390,24 @@ fn test_fault(falloc: &mut FrameAllocator) {
 
     assert_eq!(
         before,
-        falloc.free_frames() + 512,
+        frame_allocator::free_frames() + 512,
         "Free frame count mismatch"
     );
 
     println!("Freeing frames");
 
-    falloc.free_contiguous(cont_pages, 512);
+    frame_allocator::free_contiguous(cont_pages, 512);
 
-    println!("Free frames after frame free: {}", falloc.free_frames());
+    println!(
+        "Free frames after frame free: {}",
+        frame_allocator::free_frames()
+    );
 
-    assert_eq!(before, falloc.free_frames(), "Free frame count mismatch");
+    assert_eq!(
+        before,
+        frame_allocator::free_frames(),
+        "Free frame count mismatch"
+    );
 
     println!("Allocating vector to test heap allocation");
 

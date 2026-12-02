@@ -2,11 +2,12 @@ use core::arch::global_asm;
 use core::mem::{offset_of, size_of};
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use crate::{println, semihost_exit};
+use crate::{println, semihost_exit, syscalls};
 
 global_asm!(include_str!("vectors.s"), handler = sym handle_exception);
 
 #[repr(C)]
+#[derive(Clone)]
 pub struct TrapFrame {
     pub x: [u64; 31],
     pub elr: u64,
@@ -14,6 +15,24 @@ pub struct TrapFrame {
     pub esr: u64,
     pub far: u64,
     _pad: u64, // keeps the size a multiple of 16
+}
+
+impl TrapFrame {
+    pub fn new(start_address: u64, arg: u64, exit_address: u64) -> TrapFrame {
+        let mut regs: [u64; 31] = [0; 31];
+
+        regs[0] = arg;
+        regs[30] = exit_address;
+
+        TrapFrame {
+            x: regs,
+            elr: start_address,
+            spsr: 5,
+            esr: 0,
+            far: 0,
+            _pad: 0,
+        }
+    }
 }
 
 const _: () = {
@@ -26,7 +45,23 @@ const _: () = {
 
 static IN_HANDLER: AtomicBool = AtomicBool::new(false);
 
-extern "C" fn handle_exception(frame: &mut TrapFrame, index: u64) {
+extern "C" fn handle_exception(frame: &mut TrapFrame, index: u64) -> *mut TrapFrame {
+    let mut failed_syscall = false;
+    let syscall_id = frame.esr & 0xFFFF;
+    let ec = (frame.esr >> 26) & 0x3F;
+
+    if index == 5 {
+        return crate::irq::handle(frame);
+    }
+
+    if (ec == 0x11 || ec == 0x15) && index == 4 {
+        if let Some(ret) = syscalls::handle_syscall(syscall_id, frame) {
+            return ret;
+        } else {
+            failed_syscall = true;
+        }
+    }
+
     let source = index / 4;
     let kind = index % 4;
 
@@ -34,7 +69,7 @@ extern "C" fn handle_exception(frame: &mut TrapFrame, index: u64) {
     if frame.esr & 0xFFFF == 0xDEAD && frame.x[0] == 0xF055F055F055F055 {
         println!("\nBRK Exception test, returning to kernel...\n");
         frame.elr += 4;
-        return;
+        return frame as *mut TrapFrame;
     }
 
     if IN_HANDLER.swap(true, Ordering::AcqRel) {
@@ -67,6 +102,10 @@ extern "C" fn handle_exception(frame: &mut TrapFrame, index: u64) {
         } else {
             println!("x{:<2}: {:#018x}", reg * 2, contents[0]);
         }
+    }
+
+    if failed_syscall {
+        println!("Additional information: Unknown syscall id: {syscall_id}");
     }
 
     IN_HANDLER.store(false, Ordering::Release);

@@ -63,6 +63,7 @@
     mov     x1, x0
     mov     x0, sp
     bl      {handler}
+    mov     sp, x0
 
     ldr x2, [sp, #248]
     ldr x3, [sp, #256]

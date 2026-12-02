@@ -1,6 +1,8 @@
 use core::fmt::{self, Write};
 use core::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::sync::IrqGuard;
+
 // Used until the DTB has been parsed
 const DEFAULT_UART_BASE: usize = 0x0900_0000;
 static UART_BASE: AtomicUsize = AtomicUsize::new(DEFAULT_UART_BASE);
@@ -34,18 +36,25 @@ impl Write for Uart {
     }
 }
 
+#[doc(hidden)]
+pub fn _print(args: fmt::Arguments) {
+    let _g = IrqGuard::new();
+    let _ = Uart.write_fmt(args);
+}
+
 #[macro_export]
 macro_rules! print {
-    ($($arg:tt)*) => {{
-        use ::core::fmt::Write as _;
-        let _ = ::core::write!($crate::console::Uart, $($arg)*);
-    }};
+    ($($arg:tt)*) => {
+        $crate::console::_print(::core::format_args!($($arg)*))
+    };
 }
 
 #[macro_export]
 macro_rules! println {
-    ($($arg:tt)*) => {{
-        use ::core::fmt::Write as _;
-        let _ = ::core::writeln!($crate::console::Uart, $($arg)*);
-    }};
+    () => {
+        $crate::print!("\n")
+    };
+    ($($arg:tt)*) => {
+        $crate::console::_print(::core::format_args!("{}\n", ::core::format_args!($($arg)*)))
+    };
 }

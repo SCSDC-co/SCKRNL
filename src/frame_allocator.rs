@@ -1,14 +1,10 @@
-use core::sync::atomic::{AtomicBool, Ordering};
+#![allow(dead_code)]
+use crate::{FreeList, mmu::PAGE, sync::IrqLock};
 
-use crate::{FreeList, mmu::PAGE};
-
-static CREATED: AtomicBool = AtomicBool::new(false);
+static FRAMES: IrqLock<Option<FrameAllocator>> = IrqLock::new(None);
 
 fn claim_once() {
-    assert!(
-        !CREATED.swap(true, Ordering::SeqCst),
-        "allocator created twice"
-    );
+    assert!(FRAMES.with(|f| f.is_none()), "allocator created twice");
 }
 
 // Right now physical addresses match virtual ones
@@ -16,12 +12,13 @@ pub fn phys_to_virt(phys: u64) -> *mut u8 {
     phys as *mut u8
 }
 
+#[derive(Debug)]
 pub struct PhysAddr {
     pub addr: u64,
     pub page: u64,
 }
 
-pub struct FrameAllocator {
+struct FrameAllocator {
     bitmap: &'static mut [u64],
     start: u64,
     total: usize,
@@ -29,7 +26,6 @@ pub struct FrameAllocator {
     meta_pages: usize,
 }
 
-#[allow(dead_code)]
 impl FrameAllocator {
     fn get_bit(&self, pos: usize) -> bool {
         (self.bitmap[pos / 64] >> (pos % 64)) & 1 != 0
@@ -212,4 +208,38 @@ impl FrameAllocator {
     pub fn page_to_address(&self, page: u64) -> u64 {
         self.start + page * PAGE
     }
+}
+
+pub fn new_dynamic(mem: &FreeList) {
+    FRAMES.with(|f| {
+        assert!(f.is_none(), "frame allocator initialized twice");
+        *f = Some(FrameAllocator::new_dynamic(mem));
+    });
+}
+
+fn with_frames<R>(f: impl FnOnce(&mut FrameAllocator) -> R) -> R {
+    FRAMES.with(|o| f(o.as_mut().expect("frame allocator not initialized")))
+}
+
+pub fn alloc_contiguous(count: usize, align: usize) -> Option<PhysAddr> {
+    with_frames(|a| a.alloc_contiguous(count, align))
+}
+pub fn alloc_frame() -> Option<PhysAddr> {
+    with_frames(|a| a.alloc_frame())
+}
+
+pub fn free_contiguous(p: PhysAddr, count: usize) {
+    with_frames(|a| a.free_contiguous(p, count))
+}
+
+pub fn free_frame(f: PhysAddr) {
+    with_frames(|a| a.free_frame(f))
+}
+
+pub fn free_frames() -> u64 {
+    with_frames(|a| a.free_frames())
+}
+
+pub fn meta_pages() -> usize {
+    with_frames(|a| a.meta_pages())
 }
