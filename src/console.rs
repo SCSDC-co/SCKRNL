@@ -3,6 +3,7 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 
 use spinning_top::Spinlock;
 
+use crate::layout::PhysAddr;
 use crate::sync::IrqGuard;
 
 // Used until the DTB has been parsed
@@ -28,7 +29,7 @@ unsafe fn putc(base: *mut u32, c: u8) {
 
 impl Write for Uart {
     fn write_str(&mut self, s: &str) -> fmt::Result {
-        let base = UART_BASE.load(Ordering::Relaxed) as *mut u32;
+        let base = PhysAddr(UART_BASE.load(Ordering::Relaxed) as u64).to_virt::<u32>();
 
         for b in s.bytes() {
             unsafe {

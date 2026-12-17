@@ -13,10 +13,6 @@ impl Frame {
         self.addr
     }
 
-    pub fn page(&self) -> u64 {
-        with_frames(|f| f.address_to_page(self.addr))
-    }
-
     fn page_in(&self, falloc: &FrameAllocator) -> u64 {
         falloc.address_to_page(self.addr)
     }

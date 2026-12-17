@@ -238,10 +238,13 @@ unsafe fn table(pa: u64) -> &'static [u64; 512] {
 }
 
 pub fn attrs_for_page(pa: u64) -> u64 {
-    let (ts, te) = (&raw const __text_start as u64, &raw const __text_end as u64);
+    let (ts, te) = (
+        PhysAddr::from_virt(&raw const __text_start).0,
+        PhysAddr::from_virt(&raw const __text_end).0,
+    );
     let (rs, re) = (
-        &raw const __rodata_start as u64,
-        &raw const __rodata_end as u64,
+        PhysAddr::from_virt(&raw const __rodata_start).0,
+        PhysAddr::from_virt(&raw const __rodata_end).0,
     );
     if pa >= ts && pa < te {
         KTEXT
@@ -297,15 +300,18 @@ unsafe fn map_image_block(block_pa: u64) {
             let pa = block_pa + i * PAGE;
             l3.add(i as usize).write(pa | attrs_for_page(pa));
         }
-        slot.write(l3 as u64 | TABLE);
+        slot.write(PhysAddr::from_virt(l3).0 | TABLE);
     }
 }
 
 pub unsafe fn build_identity_map(ram: &[Region], devices: &[Region], image: (u64, u64)) -> u64 {
-    let (ts, te) = (&raw const __text_start as u64, &raw const __text_end as u64);
+    let (ts, te) = (
+        PhysAddr::from_virt(&raw const __text_start).0,
+        PhysAddr::from_virt(&raw const __text_end).0,
+    );
     let (rs, re) = (
-        &raw const __rodata_start as u64,
-        &raw const __rodata_end as u64,
+        PhysAddr::from_virt(&raw const __rodata_start).0,
+        PhysAddr::from_virt(&raw const __rodata_end).0,
     );
 
     assert!(ts % 4096 == 0, "Text start is not aligned");
@@ -340,7 +346,7 @@ pub unsafe fn build_identity_map(ram: &[Region], devices: &[Region], image: (u64
         unsafe { map_blocks(start, end, |_| DEVICE) };
     }
     unsafe { core::arch::asm!("dsb ish", options(nostack)) };
-    (&raw const ROOT) as u64
+    PhysAddr::from_virt(&raw const ROOT).0
 }
 
 pub unsafe fn init(root: u64) {

@@ -3,6 +3,7 @@
 
 use crate::cpu::with_cpu;
 use crate::irq::SGI_PANIC;
+use crate::layout::PhysAddr;
 use crate::mmu::PAGE;
 use crate::sched::special_threads::idle;
 use crate::sync::RawIrqSpinlock;
@@ -346,11 +347,11 @@ pub extern "C" fn kmain(dtb_ptr: usize) -> ! {
     unsafe { asm!("mrs {}, CurrentEL", out(reg) el) };
 
     let image = (
-        &raw const __image_start as u64,
-        &raw const __image_end as u64,
+        PhysAddr::from_virt(&raw const __image_start).0,
+        PhysAddr::from_virt(&raw const __image_end).0,
     );
 
-    let fdt = unsafe { Fdt::from_ptr(dtb_ptr as *const u8) }.expect("FDT Error");
+    let fdt = unsafe { Fdt::from_ptr(PhysAddr(dtb_ptr as u64).to_virt()) }.expect("FDT Error");
 
     if let Some(console) = fdt.chosen().stdout() {
         if let Some(reg) = console.reg().and_then(|mut r| r.next()) {
@@ -390,6 +391,12 @@ pub extern "C" fn kmain(dtb_ptr: usize) -> ! {
 
     TIMER_INTID.store(intid, Ordering::Release);
 
+    #[cfg(feature = "fault-tests")]
+    test_fault();
+
+    #[cfg(feature = "fault-tests")]
+    println!("Back to kmain!");
+
     sched::init();
 
     #[cfg(feature = "sched-tests")]
@@ -397,13 +404,8 @@ pub extern "C" fn kmain(dtb_ptr: usize) -> ! {
 
     sched::dump();
 
+    #[cfg(not(feature = "sched-tests"))]
     sched::spawn(spawner_thread, 40).expect("Could not spawn spawner thread");
-
-    #[cfg(feature = "fault-tests")]
-    test_fault(&mut falloc);
-
-    #[cfg(feature = "fault-tests")]
-    println!("Back to kmain!");
 
     cpu::allocate_stacks();
     mmu::publish_for_secondaries();
@@ -411,7 +413,7 @@ pub extern "C" fn kmain(dtb_ptr: usize) -> ! {
         let result = smc(
             0xC4000003,
             cpu.mpidr.get(),
-            addr_of!(secondary_entry) as u64,
+            PhysAddr::from_virt(addr_of!(secondary_entry)).0,
             cpu.stack_top
                 .get()
                 .unwrap_or_else(|| panic!("Missing stack for cpu {}", cpu.id.get())),
@@ -497,7 +499,7 @@ fn test_fault() {
     );
 
     assert!(
-        cont_pages.addr % 0x200000 == 0,
+        cont_pages.addr().0 % 0x200000 == 0,
         "Address is not 2MiB aligned"
     );
 
