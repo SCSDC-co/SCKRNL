@@ -7,9 +7,12 @@ mkdir -p "$OUT"
 make -C "$ROOT/third_party/optee" -j"$(nproc)" \
     O="$OUT/optee" \
     PLATFORM=vexpress-qemu_armv8a \
-    CROSS_COMPILE64=aarch64-linux-gnu- CFG_ARM64_core=y \
-    CFG_ARM_GICV3=y ta-targets=ta_arm64 \
-    CFG_TEE_CORE_LOG_LEVEL=3 DEBUG=1
+    CROSS_COMPILE64=aarch64-linux-gnu- \
+    CFG_ARM64_core=y \
+    CFG_ARM_GICV3=y \
+    CFG_TEE_CORE_LOG_LEVEL=3 \
+    CFG_OPTEE_CONFIG="$ROOT/config/optee.conf" \
+    DEBUG=1
 
 UB=$OUT/uboot
 make -C "$ROOT/third_party/uboot" O="$UB" CROSS_COMPILE=aarch64-linux-gnu- qemu_arm64_defconfig
@@ -17,6 +20,7 @@ make -C "$ROOT/third_party/uboot" O="$UB" CROSS_COMPILE=aarch64-linux-gnu- qemu_
     "$UB/.config" "$ROOT/config/uboot.conf"
 make -C "$ROOT/third_party/uboot" O="$UB" CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
 make -C "$ROOT/third_party/uboot" O="$UB" CROSS_COMPILE=aarch64-linux-gnu- HOSTCFLAGS="-DOPENSSL_ENGINE_STUBS" -j"$(nproc)"
+cp "$UB/u-boot.bin" "$OUT/bl33.bin"
 
 make -C "$ROOT/third_party/tfa" -j"$(nproc)" \
     BUILD_BASE="$OUT/tfa" \

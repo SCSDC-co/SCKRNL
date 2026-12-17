@@ -67,3 +67,52 @@ _real_start:
 .Lpark:
     wfe
     b       .Lpark
+
+.global secondary_entry
+
+secondary_entry:
+    msr     daifset, #0xf
+
+    mov     x19, x0
+
+    mrs     x20, CurrentEL
+    lsr     x20, x20, #2
+
+    cmp     x20, #2
+    b.ne    .Lsec_el1
+
+    // --- Entered at EL2 ---
+    mov     sp, x0
+    adrp    x0, el2_vectors
+    add     x0, x0, :lo12:el2_vectors
+    msr     vbar_el2, x0
+    isb
+
+    mov     x0, #(1 << 31)
+    msr     hcr_el2, x0
+    mov     x0, #3
+    msr     cnthctl_el2, x0
+    msr     cntvoff_el2, xzr
+    mov     x0, #0x0800
+    movk    x0, #0x30d0, lsl #16
+    msr     sctlr_el1, x0
+    mov     x0, #0x3c5
+    msr     spsr_el2, x0
+    adr     x0, .Lsec_el1
+    msr     elr_el2, x0
+    eret
+
+.Lsec_el1:
+    mov     sp, x19
+
+    // Initialize EL1 exception vectors
+    adrp    x0, el1_vectors
+    add     x0, x0, :lo12:el1_vectors
+    msr     vbar_el1, x0
+    isb
+
+    bl      secondary_kmain
+
+1:
+    wfe
+    b       1b

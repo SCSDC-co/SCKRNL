@@ -62,10 +62,13 @@
 
     mov     x1, x0
     mov     x0, sp
+    mov     x19, sp
     bl      {handler}
     mov     sp, x0
-
-    ldr x2, [sp, #248]
+    cmp     x0, x19
+    b.eq    1f
+    bl      {finish_switch}
+1:  ldr x2, [sp, #248]
     ldr x3, [sp, #256]
 
     msr elr_el\el, x2

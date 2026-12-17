@@ -1,15 +1,16 @@
 use aarch64_cpu::asm::barrier;
 use aarch64_cpu::registers::*;
 
+use crate::cpu::{BOOT_CPU, PerCpu, with_cpu};
 use crate::exceptions::TrapFrame;
 use crate::frame_allocator::phys_to_virt;
 use crate::sync::{IrqGuard, IrqLock};
 use crate::thread::{FramePtr, Thread, ThreadState};
-use crate::{print, println};
+use crate::{cpu, gic, print, println};
 
-mod reaper;
+pub mod special_threads;
 
-const MAX_THREADS: usize = 32;
+const MAX_THREADS: usize = 64;
 
 pub const TICK_HZ: u64 = 1000;
 pub const SLICE_TICKS: usize = 10;
@@ -58,10 +59,7 @@ struct Sched {
     threads: [Option<Thread>; MAX_THREADS],
     ready: Ring<MAX_THREADS>,
     dead: Ring<MAX_THREADS>,
-    current: usize,
-    idle: usize,
     reaper: usize,
-    remaining_ticks: usize,
 }
 
 impl Sched {
@@ -70,58 +68,85 @@ impl Sched {
             threads: [const { None }; MAX_THREADS],
             ready: Ring::new(),
             dead: Ring::new(),
-            current: 0,
-            idle: 0,
             reaper: 0,
-            remaining_ticks: 0,
         }
+    }
+
+    fn init_idle(&mut self, cpu: &PerCpu) {
+        let slot = self
+            .threads
+            .iter()
+            .position(|t| t.is_none())
+            .expect("no free thread slot for the idle thread");
+        let mut boot = Thread::boot();
+
+        boot.id = slot;
+        self.threads[slot] = Some(boot);
+
+        cpu.idle.set(Some(slot));
+        cpu.current.set(Some(slot));
     }
 
     pub fn init(&mut self) {
         assert!(self.threads[0].is_none(), "scheduler initialized twice");
-        self.threads[0] = Some(Thread::boot()); // id 0, state Running, no allocated stack
 
-        let reaper = Thread::new(reaper::thread_reaper, 0).expect("Could not spawn reaper thread");
+        with_cpu(|cpu| {
+            self.init_idle(cpu);
+        });
+
+        let reaper =
+            Thread::new(special_threads::reaper, 0).expect("Could not spawn reaper thread");
         self.reaper = self
             .insert(reaper)
             .expect("Could not insert reaper thread into scheduler");
-
-        self.current = 0;
-        self.idle = 0;
     }
 
     pub fn tick(&mut self) -> bool {
-        for thread in self.threads.iter_mut().flatten() {
-            if thread.status == ThreadState::Waiting
-                && let Some(mut time) = thread.wake_in.take()
-            {
-                time = time.saturating_sub(1);
-                if time == 0 {
-                    thread.status = ThreadState::Ready;
-                    self.ready.push_back(thread.id);
-                } else {
-                    thread.wake_in = Some(time);
+        with_cpu(|cpu| {
+            if cpu.id.get() == 0 {
+                for id in 0..self.threads.len() {
+                    if self.threads[id].is_none() {
+                        continue;
+                    }
+
+                    let wake = {
+                        let thread = self.threads[id].as_mut().unwrap();
+
+                        if thread.status == ThreadState::Waiting
+                            && let Some(time) = thread.wake_in.take()
+                        {
+                            let time = time.saturating_sub(1);
+
+                            if time == 0 {
+                                Some(thread.id)
+                            } else {
+                                thread.wake_in = Some(time);
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    };
+
+                    if let Some(thread_id) = wake {
+                        self.make_ready(thread_id);
+                    }
                 }
             }
-        }
 
-        if self.dead.len != 0
-            && self.threads[self.reaper].as_ref().unwrap().status == ThreadState::Waiting
-        {
-            self.wake_thread(self.reaper);
-        }
+            if cpu.current.get().unwrap() == cpu.idle.get().unwrap() {
+                return self.ready.len != 0;
+            }
 
-        if self.current == self.idle {
-            return self.ready.len != 0;
-        }
+            cpu.remaining_ticks
+                .set(cpu.remaining_ticks.get().saturating_sub(1));
 
-        self.remaining_ticks = self.remaining_ticks.saturating_sub(1);
-
-        if self.remaining_ticks == 0 {
-            true
-        } else {
-            false
-        }
+            if cpu.remaining_ticks.get() == 0 {
+                true
+            } else {
+                false
+            }
+        })
     }
 
     pub fn insert(&mut self, mut thread: Thread) -> Result<usize, Thread> {
@@ -145,15 +170,18 @@ impl Sched {
     }
 
     pub fn dump(&self) {
+        let m = IrqGuard::new();
+        let cpu = cpu::this_cpu(&m);
+
         for t in &self.threads {
             if let Some(thread) = t {
                 println!("Thread id: {}, State: {:?}", thread.id, thread.status)
             }
         }
 
-        println!("Current thread id: {}", self.current);
+        println!("Current thread id: {}", cpu.current.get().unwrap());
 
-        if let Some(thread) = &self.threads[self.current] {
+        if let Some(thread) = &self.threads[cpu.current.get().unwrap()] {
             print!("Current thread saved frame is ");
             if thread.saved_frame.is_none() {
                 println!("None");
@@ -164,63 +192,88 @@ impl Sched {
     }
 
     pub fn switch(&mut self, frame: &mut TrapFrame) -> *mut TrapFrame {
-        let current_thread = self.threads[self.current]
-            .as_mut()
-            .expect("Current thread is None");
+        with_cpu(|cpu| {
+            let cur = cpu.current.get().unwrap();
+            let idle = cpu.idle.get().unwrap();
 
-        current_thread.saved_frame = unsafe { FramePtr::from_raw(frame) };
-
-        match current_thread.status {
-            ThreadState::Running => {
-                current_thread.status = ThreadState::Ready;
-                if self.current != self.idle {
-                    self.ready.push_back(self.current);
-                }
+            let state = self.threads[cur]
+                .as_ref()
+                .expect("Current thread is None")
+                .status;
+            if self.ready.len == 0 && state == ThreadState::Running {
+                cpu.remaining_ticks.set(SLICE_TICKS);
+                return frame as *mut TrapFrame;
             }
 
+            let t = self.threads[cur].as_mut().unwrap();
+            t.saved_frame = unsafe { FramePtr::from_raw(frame) };
+            if t.status == ThreadState::Running {
+                t.status = ThreadState::Ready;
+            }
+            debug_assert!(
+                cpu.prev.get().is_none(),
+                "previous switch was never finished"
+            );
+            cpu.prev.set(Some(cur));
+
+            let next = self.ready.pop_front().unwrap_or(idle);
+            let t = self.threads[next].as_mut().expect("New thread is None");
+            assert!(!t.on_cpu, "thread {next} is still on another core's stack");
+            debug_assert_eq!(
+                t.status,
+                ThreadState::Ready,
+                "New thread status is not Ready"
+            );
+            t.status = ThreadState::Running;
+            t.on_cpu = true;
+            let f = t.saved_frame.take().expect("Thread frame is None");
+
+            cpu.current.set(Some(next));
+            cpu.remaining_ticks.set(SLICE_TICKS);
+            f.as_ptr()
+        })
+    }
+
+    pub fn finish_switch(&mut self, cpu: &PerCpu) {
+        let Some(prev) = cpu.prev.take() else { return };
+        let idle = cpu.idle.get().unwrap();
+        let t = self.threads[prev].as_mut().expect("prev thread vanished");
+        t.on_cpu = false;
+        match t.status {
+            ThreadState::Ready if prev != idle => self.ready.push_back(prev),
             ThreadState::Dead => {
-                self.dead.push_back(self.current);
+                self.dead.push_back(prev);
+                self.wake_reaper();
             }
-
             _ => {}
         }
+    }
 
-        self.current = self.ready.pop_front().unwrap_or(self.idle);
-
-        let current_thread = self.threads[self.current]
-            .as_mut()
-            .expect("New thread is None");
-
-        debug_assert_eq!(
-            current_thread.status,
-            ThreadState::Ready,
-            "New thread status is not Ready"
-        );
-
-        current_thread.status = ThreadState::Running;
-
-        let thread_frame = current_thread
-            .saved_frame
-            .take()
-            .expect("Thread frame is None");
-
-        self.remaining_ticks = SLICE_TICKS;
-
-        thread_frame.as_ptr()
+    fn make_ready(&mut self, id: usize) {
+        let t = self.threads[id].as_mut().unwrap();
+        t.status = ThreadState::Ready;
+        if !t.on_cpu {
+            self.ready.push_back(id);
+        }
     }
 
     fn take_dead(&mut self) -> Option<Thread> {
-        let t = self.dead.pop_front()?;
-        debug_assert_ne!(t, self.current, "reaping the running thread");
-        let thread = self.threads[t]
-            .take()
-            .expect("dead ring names an empty slot");
-        debug_assert_eq!(thread.status, ThreadState::Dead);
-        Some(thread)
+        with_cpu(|cpu| {
+            let t = self.dead.pop_front()?;
+            debug_assert_ne!(t, cpu.current.get().unwrap(), "reaping the running thread");
+            let thread = self.threads[t]
+                .take()
+                .expect("dead ring names an empty slot");
+            debug_assert_eq!(thread.status, ThreadState::Dead);
+            Some(thread)
+        })
     }
 
     fn wait_and_switch(&mut self, time: usize, frame: &mut TrapFrame) -> *mut TrapFrame {
-        let current = self.threads[self.current]
+        let m = IrqGuard::new();
+        let cpu = cpu::this_cpu(&m);
+
+        let current = self.threads[cpu.current.get().unwrap()]
             .as_mut()
             .expect("Current thread is None");
 
@@ -231,38 +284,62 @@ impl Sched {
     }
 
     fn wait_for_wake_and_switch(&mut self, frame: &mut TrapFrame) -> *mut TrapFrame {
-        let current = self.threads[self.current]
+        let m = IrqGuard::new();
+        let cpu = cpu::this_cpu(&m);
+
+        let cur = self.threads[cpu.current.get().unwrap()]
             .as_mut()
             .expect("Current thread is None");
-
-        current.status = ThreadState::Waiting;
-        current.wake_in = None;
-
+        if cur.wake_pending {
+            cur.wake_pending = false;
+            return frame;
+        }
+        cur.status = ThreadState::Waiting;
+        cur.wake_in = None;
         self.switch(frame)
     }
 
-    fn wake_thread(&mut self, thread_id: usize) {
-        let thread = self.threads[thread_id]
-            .as_mut()
-            .expect("Target thread could not be found");
+    #[allow(dead_code)]
+    fn wake_thread(&mut self, id: usize) {
+        let action = {
+            let t = self.threads[id]
+                .as_mut()
+                .expect("Target thread could not be found");
 
-        assert_eq!(
-            thread.status,
-            ThreadState::Waiting,
-            "Target thread isn't waiting"
-        );
-        assert!(
-            thread.wake_in.is_none(),
-            "Target thread isn't waiting for an event"
-        );
+            match (t.status, t.wake_in) {
+                (ThreadState::Waiting, None) => Some(t.id),
+                (ThreadState::Waiting, Some(_)) => None,
+                _ => {
+                    t.wake_pending = true;
+                    None
+                }
+            }
+        };
 
-        thread.status = ThreadState::Ready;
-        self.ready.push_back(thread_id);
+        if let Some(thread_id) = action {
+            self.make_ready(thread_id);
+        }
+    }
+
+    fn wake_reaper(&mut self) {
+        if let Some(t) = self.threads[self.reaper].as_ref()
+            && t.status == ThreadState::Waiting
+            && t.wake_in.is_none()
+        {
+            self.make_ready(t.id);
+        }
     }
 
     fn kill_current(&mut self) {
-        assert_ne!(self.current, self.idle, "Idle thread cannot be killed");
-        let target_thread = self.threads[self.current]
+        let m = IrqGuard::new();
+        let cpu = cpu::this_cpu(&m);
+
+        assert_ne!(
+            cpu.current.get().unwrap(),
+            cpu.idle.get().unwrap(),
+            "Idle thread cannot be killed"
+        );
+        let target_thread = self.threads[cpu.current.get().unwrap()]
             .as_mut()
             .expect("New thread is None");
 
@@ -274,39 +351,36 @@ pub fn init() {
     SCHED.with(|s| s.init());
 }
 
-pub fn timer_init(timer_intid: u32, gicr: u64) {
+pub fn timer_setup(timer_intid: u32, gicr: u64) {
     let _guard = IrqGuard::new();
     let period = CNTFRQ_EL0.get() / TICK_HZ;
     CNTP_CVAL_EL0.set(CNTPCT_EL0.get() + period);
-    CNTP_CTL_EL0.write(CNTP_CTL_EL0::ENABLE::SET + CNTP_CTL_EL0::IMASK::CLEAR);
     barrier::isb(barrier::SY);
 
-    assert_ne!(CNTP_CTL_EL0.get() & 1, 0, "Timer was not enabled");
-
     unsafe {
-        let sgi = gicr + 0x10000;
-        let reg = |off: u64| phys_to_virt(sgi + off) as *mut u32;
-        let r32 = |base: u64, off: u64| phys_to_virt(base + off) as *mut u32;
-
-        (phys_to_virt(sgi + 0x400 + timer_intid as u64) as *mut u8).write_volatile(0xa0);
-
-        reg(0x100).write_volatile(1 << timer_intid);
-
-        while r32(gicr, 0x00).read_volatile() & (1 << 3) != 0 {
-            core::hint::spin_loop();
-        }
-
-        if reg(0x100).read_volatile() & (1 << timer_intid) == 0 {
-            panic!("INTID {timer_intid} could not be enabled");
-        }
+        gic::enable_intid(gicr, timer_intid);
     }
+}
+
+pub fn timer_enable() {
+    CNTP_CTL_EL0.write(CNTP_CTL_EL0::ENABLE::SET + CNTP_CTL_EL0::IMASK::CLEAR);
+    assert_ne!(CNTP_CTL_EL0.get() & 1, 0, "Timer was not enabled");
 }
 
 pub fn dump() {
     SCHED.with(|s| s.dump())
 }
 
-pub fn spawn(entry: extern "C" fn(u64), arg: u64) -> Result<usize, SpawnError> {
+fn reap_all() -> usize {
+    let mut n = 0;
+    while let Some(t) = take_dead() {
+        t.destroy();
+        n += 1;
+    }
+    n
+}
+
+fn try_spawn(entry: extern "C" fn(u64), arg: u64) -> Result<usize, SpawnError> {
     let thread = Thread::new(entry, arg).map_err(|_| SpawnError::OutOfMemory)?;
     match SCHED.with(|s| s.insert(thread)) {
         Ok(id) => Ok(id),
@@ -314,6 +388,18 @@ pub fn spawn(entry: extern "C" fn(u64), arg: u64) -> Result<usize, SpawnError> {
             thread.destroy();
             Err(SpawnError::TableFull)
         }
+    }
+}
+
+pub fn spawn(entry: extern "C" fn(u64), arg: u64) -> Result<usize, SpawnError> {
+    match try_spawn(entry, arg) {
+        Err(e) => {
+            if reap_all() == 0 {
+                return Err(e);
+            }
+            try_spawn(entry, arg)
+        }
+        ok => ok,
     }
 }
 
@@ -358,4 +444,12 @@ pub(crate) fn wake_thread(thread_id: usize) {
 
 fn take_dead() -> Option<Thread> {
     SCHED.with(|s| s.take_dead())
+}
+
+pub(crate) fn init_idle() {
+    SCHED.with(|s| with_cpu(|cpu| s.init_idle(cpu)))
+}
+
+pub(crate) extern "C" fn finish_switch() {
+    with_cpu(|cpu| SCHED.with(|s| s.finish_switch(cpu)))
 }

@@ -2,9 +2,9 @@ use core::arch::global_asm;
 use core::mem::{offset_of, size_of};
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use crate::{println, semihost_exit, syscalls};
+use crate::{println, sched::finish_switch, semihost_exit, syscalls};
 
-global_asm!(include_str!("vectors.s"), handler = sym handle_exception);
+global_asm!(include_str!("vectors.s"), handler = sym handle_exception, finish_switch = sym finish_switch);
 
 #[repr(C)]
 #[derive(Clone)]

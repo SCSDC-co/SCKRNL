@@ -1,15 +1,19 @@
 #![no_std]
 #![no_main]
 
-use crate::frame_allocator::phys_to_virt;
+use crate::cpu::with_cpu;
+use crate::irq::SGI_PANIC;
 use crate::mmu::PAGE;
-use crate::sched::wait;
+use crate::sched::special_threads::idle;
+use crate::sync::RawIrqSpinlock;
+use aarch64_cpu::registers::*;
 use core::arch::{asm, global_asm};
 use core::panic::PanicInfo;
+use core::ptr::addr_of;
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use fdt::Fdt;
 use mmu::Range;
 use mmu::Region;
-use spinning_top::RawSpinlock;
 use talc::TalcLock;
 use talc::source::Manual;
 
@@ -19,6 +23,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 mod console;
+mod cpu;
 mod exceptions;
 mod frame_allocator;
 mod gic;
@@ -29,10 +34,13 @@ mod sync;
 mod syscalls;
 mod thread;
 
+#[cfg(feature = "sched-tests")]
+mod sched_tests;
+
 extern crate alloc;
 
 #[global_allocator]
-static HEAP: TalcLock<RawSpinlock, Manual> = TalcLock::new(Manual);
+static HEAP: TalcLock<RawIrqSpinlock, Manual> = TalcLock::new(Manual);
 
 type FreeList = mmu::RangeSet<32>;
 
@@ -72,7 +80,12 @@ unsafe extern "C" {
     static __text_end: u8;
     static __rodata_start: u8;
     static __rodata_end: u8;
+    static secondary_entry: u8;
 }
+
+static TIMER_INTID: AtomicU32 = AtomicU32::new(30);
+static READY: AtomicBool = AtomicBool::new(false);
+static PANICKING: AtomicBool = AtomicBool::new(false);
 
 #[allow(dead_code)]
 fn poweroff() -> ! {
@@ -263,8 +276,10 @@ fn init_mmu(fdt: &Fdt, image: (u64, u64), dtb_ptr: u64) -> FreeList {
         );
     });
 
+    mmu::audit_wx(map);
+
     unsafe {
-        mmu::enable(map);
+        mmu::init(map);
     }
 
     ranges
@@ -278,10 +293,51 @@ fn init_heap() {
     unsafe { HEAP.lock().claim(base, size).expect("heap claim failed") };
 }
 
+fn init_cpu(is_secondary: bool) {
+    if !mmu::is_active() {
+        unsafe {
+            mmu::activate();
+        }
+    }
+
+    if is_secondary {
+        let mpidr = MPIDR_EL1.get() & cpu::MPIDR_AFFINITY_MASK;
+        if let Some(cpu) = cpu::cpus().iter().find(|cpu| cpu.mpidr.get() == mpidr) {
+            cpu::install_on_this_core(cpu);
+        } else {
+            panic!("Could not find corresponding struct for cpu with MPIDR: {mpidr:#x}")
+        }
+    }
+
+    with_cpu(|cpu| {
+        unsafe {
+            gic::wake_redistributor(cpu.redistributor.get().unwrap());
+        }
+
+        if cpu.id.get() != 0 {
+            sched::init_idle();
+        }
+
+        sched::timer_setup(
+            TIMER_INTID.load(Ordering::Acquire),
+            cpu.redistributor.get().unwrap() as u64,
+        );
+
+        unsafe {
+            gic::enable_sgis(cpu.redistributor.get().unwrap());
+        }
+
+        write_sys!("S3_0_C4_C6_0", 0xffu64);
+        gic::enable_interrupts();
+        cpu.online.store(true, Ordering::Release);
+    });
+}
+
 #[unsafe(no_mangle)]
-#[allow(static_mut_refs)]
+#[allow(unreachable_code)]
 pub extern "C" fn kmain(dtb_ptr: usize) -> ! {
-    #![allow(unreachable_code)]
+    cpu::init_boot_cpu();
+
     let el: u64;
     unsafe { asm!("mrs {}, CurrentEL", out(reg) el) };
 
@@ -299,7 +355,8 @@ pub extern "C" fn kmain(dtb_ptr: usize) -> ! {
     }
 
     let free = init_mmu(&fdt, image, dtb_ptr as u64);
-    let (gicr, _gicd) = gic::init_gic(&fdt);
+
+    let (gicr, _gicd) = gic::init_distributor(&fdt);
 
     frame_allocator::new_dynamic(&free);
 
@@ -310,10 +367,15 @@ pub extern "C" fn kmain(dtb_ptr: usize) -> ! {
 
     init_heap();
 
+    let mpidrs = cpu::mpidrs_from_fdt(&fdt);
+    cpu::init_cpu_list(&mpidrs);
+    gic::assign_redistributors(&gicr);
+
+    init_cpu(false);
+
     println!("Hello from SCKRNL!");
     println!("running at EL{}", (el >> 2) & 3);
-
-    gic::enable_interrupts();
+    println!("CPU Count: {}", cpu::cpu_count());
 
     let (intid, flags) = match gic::get_nstimer(&fdt) {
         Ok(v) => v,
@@ -322,11 +384,16 @@ pub extern "C" fn kmain(dtb_ptr: usize) -> ! {
     assert!((16..32).contains(&intid), "timer isn't a PPI");
     println!("timer INTID {intid}, flags {flags:#x}");
 
+    TIMER_INTID.store(intid, Ordering::Release);
+
     sched::init();
 
-    sched::spawn(test_thread, 3).expect("Could not create thread 1");
+    #[cfg(feature = "sched-tests")]
+    sched::spawn(sched_tests::run, 0).expect("could not spawn test runner");
 
     sched::dump();
+
+    sched::spawn(spawner_thread, 40).expect("Could not spawn spawner thread");
 
     #[cfg(feature = "fault-tests")]
     test_fault(&mut falloc);
@@ -334,29 +401,71 @@ pub extern "C" fn kmain(dtb_ptr: usize) -> ! {
     #[cfg(feature = "fault-tests")]
     println!("Back to kmain!");
 
-    sched::timer_init(intid, gicr);
-    unsafe { asm!("msr daifclr, #2", options(nostack, preserves_flags)) };
-    loop {
-        unsafe { asm!("msr daifclr, #2", options(nostack, preserves_flags)) };
-        aarch64_cpu::asm::wfi();
+    cpu::allocate_stacks();
+    mmu::publish_for_secondaries();
+    for cpu in cpu::cpus().iter().skip(1) {
+        let result = smc(
+            0xC4000003,
+            cpu.mpidr.get(),
+            addr_of!(secondary_entry) as u64,
+            cpu.stack_top
+                .get()
+                .unwrap_or_else(|| panic!("Missing stack for cpu {}", cpu.id.get())),
+        )[0] as i64;
+
+        if result != 0 && result != -5 {
+            panic!("PSCI CPU_ON failed for CPU {}: {}", cpu.id.get(), result);
+        }
+
+        while !cpu.online.load(Ordering::Acquire) {
+            core::hint::spin_loop();
+        }
     }
+
+    println!("Done initializing secondaries.");
+
+    READY.store(true, Ordering::Release);
+
+    sched::timer_enable();
+    unsafe { asm!("msr daifclr, #2", options(nostack, preserves_flags)) };
+
+    idle(0);
 
     println!("\nShutting down");
 
     poweroff()
 }
 
-extern "C" fn test_thread(_: u64) {
-    for i in 0..200u64 {
-        while sched::spawn(take_up_space, i).is_err() {
-            sched::wait(10);
-        }
+#[unsafe(no_mangle)]
+pub extern "C" fn secondary_kmain() -> ! {
+    init_cpu(true);
+
+    while !READY.load(Ordering::Acquire) {
+        core::hint::spin_loop();
+    }
+
+    sched::timer_enable();
+    unsafe { asm!("msr daifclr, #2", options(nostack, preserves_flags)) };
+
+    idle(0)
+}
+
+extern "C" fn spawner_thread(num: u64) {
+    sched::spawn(test_thread, 1).expect("Could not spawn test thread");
+    for _ in 0..num {
+        sched::spawn(test_thread, 0).expect("Could not spawn test thread");
     }
 }
 
-extern "C" fn take_up_space(num: u64) {
-    wait(200);
-    println!("Thread {num} taking space up");
+extern "C" fn test_thread(num: u64) {
+    for _ in 0..20 {
+        let (cpu_id, thread_id) = with_cpu(|cpu| (cpu.id.get(), cpu.current.get().unwrap()));
+        println!("Thread {thread_id} running on cpu {cpu_id}");
+        if num == 1 {
+            sched::dump();
+        }
+        aarch64_cpu::asm::wfi();
+    }
 }
 
 #[cfg(feature = "fault-tests")]
@@ -448,6 +557,19 @@ fn test_fault() {
 
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
-    println!("KERNEL PANIC: {}", info);
-    semihost_exit(1)
+    gic::mask_interrupts();
+
+    if !PANICKING.load(Ordering::Acquire) {
+        PANICKING.store(true, Ordering::Release);
+
+        let cpu_id = with_cpu(|cpu| cpu.id.get());
+        for cpu in cpu::cpus() {
+            if cpu.id.get() != cpu_id {
+                gic::send_sgi(cpu.mpidr.get(), SGI_PANIC as u64);
+            }
+        }
+
+        println!("KERNEL PANIC: {}", info);
+    }
+    loop {}
 }

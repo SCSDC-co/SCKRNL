@@ -6,14 +6,26 @@ usage() {
     echo "  --debug   start QEMU halted with the gdbstub on :1234" >&2
     echo "  -F name   enable a Cargo feature (repeatable, or comma-separated)" >&2
     echo "  -n        disable default features" >&2
+    echo "  -c count  sets the cpu count (default: 2)" >&2
 }
 
 DEBUG=0
+CPUS=2
 FEATURES=""
 NO_DEFAULT=""
 
 while [ $# -gt 0 ]; do
     case $1 in
+    -c)
+        [ $# -ge 2 ] || {
+            echo "-c needs a cpu count" >&2
+            usage
+            exit 2
+        }
+        CPUS=$2
+        shift
+        ;;
+    -c*) CPUS=${1#-c} ;;
     --debug) DEBUG=1 ;;
     -F)
         [ $# -ge 2 ] || {
@@ -59,7 +71,7 @@ GDB=""
 [ "$DEBUG" = 1 ] && GDB="-s -S"
 
 cd "$RUN"
-exec qemu-system-aarch64 -nographic -smp 1 -cpu cortex-a55 \
+exec qemu-system-aarch64 -nographic -smp "$CPUS" -cpu cortex-a55 \
     -machine virt,secure=on,virtualization=on,gic-version=3 \
     -m 1057 -bios bl1.bin \
     -semihosting-config enable=on,target=native \

@@ -1,10 +1,14 @@
+use core::arch::asm;
+
 use crate::{
     exceptions::TrapFrame,
-    read_sys,
+    gic, println, read_sys,
     sched::{self, TICK_HZ},
     write_sys,
 };
 use aarch64_cpu::{asm::barrier, registers::*};
+
+pub const SGI_PANIC: u32 = 1;
 
 pub fn handle(frame: &mut TrapFrame) -> *mut TrapFrame {
     let iar = read_sys!("S3_0_C12_C12_0");
@@ -16,6 +20,10 @@ pub fn handle(frame: &mut TrapFrame) -> *mut TrapFrame {
     }
 
     match intid {
+        SGI_PANIC => loop {
+            core::hint::spin_loop();
+        },
+
         30 => {
             let period = CNTFRQ_EL0.get() / TICK_HZ;
             let now = CNTPCT_EL0.get();

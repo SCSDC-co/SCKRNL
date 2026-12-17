@@ -3,10 +3,6 @@ use crate::{FreeList, mmu::PAGE, sync::IrqLock};
 
 static FRAMES: IrqLock<Option<FrameAllocator>> = IrqLock::new(None);
 
-fn claim_once() {
-    assert!(FRAMES.with(|f| f.is_none()), "allocator created twice");
-}
-
 // Right now physical addresses match virtual ones
 pub fn phys_to_virt(phys: u64) -> *mut u8 {
     phys as *mut u8
@@ -87,7 +83,6 @@ impl FrameAllocator {
     }
 
     pub fn new(mem: &FreeList, bitmap: &'static mut [u64]) -> FrameAllocator {
-        claim_once();
         let (start, total) = Self::span(mem);
         assert!(
             bitmap.len() * 64 >= total,
@@ -106,7 +101,6 @@ impl FrameAllocator {
     }
 
     pub fn new_dynamic(mem: &FreeList) -> FrameAllocator {
-        claim_once();
         let (start, total) = Self::span(mem);
         let words = total.div_ceil(64);
         let meta_pages = (words * 8).div_ceil(PAGE as usize);

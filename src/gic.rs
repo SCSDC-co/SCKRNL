@@ -1,17 +1,18 @@
 use core::ptr::read_volatile;
 
 use aarch64_cpu::registers::{MPIDR_EL1, Read};
-use fdt::Fdt;
+use fdt::{Fdt, standard_nodes::MemoryRegion};
 
-use crate::frame_allocator::phys_to_virt;
+use crate::{cpu, frame_allocator::phys_to_virt, println, write_sys};
 
 const GICR_TYPER: usize = 8;
 const GICR_WAKER: usize = 0x14;
 const GICD_CTLR: usize = 0x0;
 const CTLR_ENABLE_G1: u32 = 1 << 0;
 const CTLR_ENABLE_G1A: u32 = 1 << 1;
-const CTLR_ARE_NS: u32 = 1 << 4;
 const CTLR_RWP: u32 = 1 << 31;
+const CTLR_ENABLE_G1_NS: u32 = 1 << 1;
+const CTLR_ARE_NS: u32 = 1 << 5;
 
 pub enum GicSetupError {
     TimerNotFound,
@@ -52,7 +53,13 @@ unsafe fn enable_distributor_group1(gicd: usize) {
     unsafe {
         let ctlr = phys_to_virt((gicd + GICD_CTLR) as u64) as *mut u32;
 
-        ctlr.write_volatile(ctlr.read_volatile() | CTLR_ARE_NS | CTLR_ENABLE_G1A | CTLR_ENABLE_G1);
+        ctlr.write_volatile(
+            ctlr.read_volatile()
+                | CTLR_ARE_NS
+                | CTLR_ENABLE_G1A
+                | CTLR_ENABLE_G1
+                | CTLR_ENABLE_G1_NS,
+        );
 
         let mut timeout = 1_000_000;
         while ctlr.read_volatile() & CTLR_RWP != 0 {
@@ -74,7 +81,7 @@ fn mpidr_affinity(mpidr: u64) -> u32 {
     (aff3 << 24) | (aff2 << 16) | (aff1 << 8) | aff0
 }
 
-unsafe fn find_redistributor(base: usize, size: usize, mpidr: u64) -> Option<usize> {
+pub(crate) unsafe fn find_redistributor(base: usize, size: usize, mpidr: u64) -> Option<usize> {
     let target_affinity = mpidr_affinity(mpidr);
 
     let mut offset = 0;
@@ -105,7 +112,7 @@ unsafe fn find_redistributor(base: usize, size: usize, mpidr: u64) -> Option<usi
     None
 }
 
-unsafe fn wake_redistributor(redistributor: usize) {
+pub unsafe fn wake_redistributor(redistributor: usize) {
     unsafe {
         let mut timeout = 1000000;
         let waker = phys_to_virt((redistributor + GICR_WAKER) as u64) as *mut u32;
@@ -126,7 +133,7 @@ unsafe fn wake_redistributor(redistributor: usize) {
     }
 }
 
-pub fn init_gic(fdt: &Fdt) -> (u64, u64) {
+pub fn init_distributor(fdt: &Fdt) -> (MemoryRegion, MemoryRegion) {
     let gic = fdt
         .find_compatible(&["arm,gic-v3"])
         .expect("No GIC node found");
@@ -147,19 +154,90 @@ pub fn init_gic(fdt: &Fdt) -> (u64, u64) {
 
     drop(regions);
 
-    let gicr_size = gicr.size.expect("GICR has no size");
-
-    let redistributor = unsafe {
-        find_redistributor(gicr.starting_address as usize, gicr_size, MPIDR_EL1.get())
-            .expect("Could not find redistributor")
-    };
-
     unsafe {
         enable_distributor_group1(gicd.starting_address as usize);
-        wake_redistributor(redistributor);
     }
 
-    (redistributor as u64, gicd.starting_address as u64)
+    (gicr, gicd)
+}
+
+pub fn assign_redistributors(gicr: &MemoryRegion) {
+    let base = gicr.starting_address as usize;
+    let size = gicr.size.unwrap();
+
+    for cpu in cpu::cpus() {
+        let rd = unsafe { find_redistributor(base, size, cpu.mpidr.get()) }.unwrap_or_else(|| {
+            panic!(
+                "no redistributor for cpu {} (mpidr {:#x})",
+                cpu.id.get(),
+                cpu.mpidr.get()
+            )
+        });
+
+        println!(
+            "Redistributor for cpu {} found at address {rd:#018x}",
+            cpu.id.get()
+        );
+        cpu.redistributor.set(Some(rd));
+    }
+}
+
+pub unsafe fn enable_intid(gicr: u64, intid: u32) {
+    unsafe {
+        let sgi = gicr + 0x10000;
+        let reg = |off: u64| phys_to_virt(sgi + off) as *mut u32;
+        let r32 = |base: u64, off: u64| phys_to_virt(base + off) as *mut u32;
+
+        (phys_to_virt(sgi + 0x400 + intid as u64) as *mut u8).write_volatile(0xa0);
+
+        reg(0x100).write_volatile(1 << intid);
+
+        while r32(gicr, 0x00).read_volatile() & (1 << 3) != 0 {
+            core::hint::spin_loop();
+        }
+
+        if reg(0x100).read_volatile() & (1 << intid) == 0 {
+            panic!("INTID {intid} could not be enabled");
+        }
+    }
+}
+
+pub unsafe fn enable_sgis(redistributor: usize) {
+    let sgi = redistributor + 0x10000;
+    unsafe {
+        for intid in 0..8usize {
+            (phys_to_virt((sgi + 0x400 + intid) as u64) as *mut u8).write_volatile(0xa0);
+        }
+
+        let isen = phys_to_virt((sgi + 0x100) as u64) as *mut u32;
+        isen.write_volatile(0xFFFF);
+
+        let ctlr = phys_to_virt(redistributor as u64) as *const u32;
+        while ctlr.read_volatile() & (1 << 3) != 0 {
+            core::hint::spin_loop();
+        }
+
+        assert_eq!(
+            isen.read_volatile() & 0xFF,
+            0xFF,
+            "SGIs could not be enabled"
+        );
+    }
+}
+
+#[allow(dead_code)]
+pub fn send_sgi(target_mpidr: u64, intid: u64) {
+    let aff = |s: u32| (target_mpidr >> s) & 0xff;
+    let a0 = aff(0);
+    let v = (aff(32) << 48)
+        | ((a0 >> 4) << 44)
+        | (aff(16) << 32)
+        | (intid << 24)
+        | (aff(8) << 16)
+        | (1 << (a0 & 0xf));
+    unsafe { core::arch::asm!("dsb ishst") };
+    write_sys!("S3_0_C12_C11_5", v); // ICC_SGI1R_EL1
+    unsafe { core::arch::asm!("isb") };
 }
 
 #[allow(dead_code)]

@@ -5,7 +5,9 @@ edition = "2024"
 license = "MPL-2.0"
 
 [features]
+tests = ["fault-tests", "sched-tests"]
 fault-tests = []
+sched-tests = []
 
 [profile.dev]
 panic = "abort"

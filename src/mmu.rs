@@ -1,5 +1,8 @@
 use aarch64_cpu::{asm::barrier, registers::*};
-use core::arch::asm;
+use core::{
+    arch::asm,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use crate::{
     __rodata_end, __rodata_start, __text_end, __text_start, frame_allocator::phys_to_virt,
@@ -10,6 +13,12 @@ pub const PAGE: u64 = 4096;
 
 const ATTR_DEVICE: u64 = 0;
 const ATTR_NORMAL: u64 = 1;
+
+const SCTLR_BASE: u64 = 0x30d0_0800;
+const SCTLR_M: u64 = 1 << 0;
+const SCTLR_C: u64 = 1 << 2;
+const SCTLR_I: u64 = 1 << 12;
+const SCTLR_WXN: u64 = 1 << 19;
 
 const VALID: u64 = 1 << 0;
 const TABLE: u64 = 0b11;
@@ -31,6 +40,19 @@ const KRODATA: u64 = NORMAL_PAGE | AP_RO | PXN | UXN; // RO
 const KDATA: u64 = NORMAL_PAGE | PXN | UXN; // RW
 
 pub(crate) const ADDR_MASK: u64 = 0x0000_ffff_ffff_f000;
+
+#[repr(C, align(64))]
+struct MmuCfg {
+    mair: AtomicU64,
+    tcr: AtomicU64,
+    root: AtomicU64,
+}
+
+static CFG: MmuCfg = MmuCfg {
+    mair: AtomicU64::new(0),
+    tcr: AtomicU64::new(0),
+    root: AtomicU64::new(0),
+};
 
 #[repr(C, align(4096))]
 pub struct Table([u64; 512]);
@@ -323,13 +345,15 @@ pub unsafe fn build_identity_map(ram: &[Region], devices: &[Region], image: (u64
     (&raw const ROOT) as u64
 }
 
-pub unsafe fn enable(root_table_phys: u64) {
+pub unsafe fn init(root: u64) {
+    assert!(root % PAGE == 0, "root table is not page-aligned");
+
     let mut parange: u64;
     unsafe {
-        asm!("mrs {}, id_aa64mmfr0_el1", out(reg) parange, options(nomem, nostack, preserves_flags));
+        asm!("mrs {}, id_aa64mmfr0_el1", out(reg) parange,
+            options(nomem, nostack, preserves_flags));
     }
-
-    parange = parange & 0b1111;
+    parange &= 0b1111;
 
     let ips = match parange {
         0 => TCR_EL1::IPS::Bits_32,
@@ -340,10 +364,8 @@ pub unsafe fn enable(root_table_phys: u64) {
         _ => TCR_EL1::IPS::Bits_48,
     };
 
-    unsafe {
-        asm!("dsb ish");
-    }
-
+    // Written here only to build the values; read back so every core gets
+    // exactly what the boot core got.
     MAIR_EL1.write(
         MAIR_EL1::Attr0_Device::nonGathering_nonReordering_EarlyWriteAck
             + MAIR_EL1::Attr1_Normal_Outer::WriteBack_NonTransient_ReadWriteAlloc
@@ -351,11 +373,6 @@ pub unsafe fn enable(root_table_phys: u64) {
             + MAIR_EL1::Attr2_Normal_Outer::NonCacheable
             + MAIR_EL1::Attr2_Normal_Inner::NonCacheable,
     );
-
-    unsafe {
-        asm!("dsb ish");
-    }
-
     TCR_EL1.write(
         TCR_EL1::T0SZ.val(25)
             + TCR_EL1::TG0::KiB_4
@@ -367,38 +384,67 @@ pub unsafe fn enable(root_table_phys: u64) {
             + TCR_EL1::TG1.val(0b10),
     );
 
-    unsafe {
-        asm!("dsb ish");
-    }
+    CFG.mair.store(MAIR_EL1.get(), Ordering::Relaxed);
+    CFG.tcr.store(TCR_EL1.get(), Ordering::Relaxed);
+    CFG.root.store(root, Ordering::Relaxed);
+    unsafe { asm!("dsb ish", options(nostack)) };
+}
 
-    TTBR0_EL1.set(root_table_phys);
+pub unsafe fn activate() {
+    let mair = CFG.mair.load(Ordering::Relaxed);
+    let tcr = CFG.tcr.load(Ordering::Relaxed);
+    let root = CFG.root.load(Ordering::Relaxed);
+    assert!(tcr != 0 && root != 0, "mmu::activate() before mmu::init()");
 
+    MAIR_EL1.set(mair);
+    TCR_EL1.set(tcr);
+    TTBR0_EL1.set(root);
     barrier::isb(barrier::SY);
 
-    unsafe {
-        asm!("tlbi vmalle1");
-        asm!("dsb nsh");
-    }
-
+    unsafe { asm!("tlbi vmalle1", "ic iallu", "dsb nsh", options(nostack)) };
     barrier::isb(barrier::SY);
 
-    SCTLR_EL1.modify(SCTLR_EL1::M::Enable);
+    SCTLR_EL1.set(SCTLR_BASE | SCTLR_M);
     barrier::isb(barrier::SY);
-
-    SCTLR_EL1.modify(SCTLR_EL1::C::Cacheable);
+    SCTLR_EL1.set(SCTLR_BASE | SCTLR_M | SCTLR_C);
     barrier::isb(barrier::SY);
-
-    SCTLR_EL1.modify(SCTLR_EL1::I::Cacheable);
+    SCTLR_EL1.set(SCTLR_BASE | SCTLR_M | SCTLR_C | SCTLR_I);
     barrier::isb(barrier::SY);
+    SCTLR_EL1.set(SCTLR_BASE | SCTLR_M | SCTLR_C | SCTLR_I | SCTLR_WXN);
+    barrier::isb(barrier::SY);
+}
 
-    let root = TTBR0_EL1.get() & ADDR_MASK;
+pub fn is_active() -> bool {
+    SCTLR_EL1.get() == (SCTLR_BASE | SCTLR_M | SCTLR_C | SCTLR_I | SCTLR_WXN)
+}
+
+pub fn audit_wx(root: u64) {
     walk(root, &mut |va, size, d| {
         assert!(
             !(d & AP_RO == 0 && d & PXN == 0),
-            "Found W+X mapping at {va:#x} (+{size:#x}) after mmu enable"
+            "W+X mapping at {va:#x} (+{size:#x})"
         );
     });
+}
 
-    SCTLR_EL1.modify(SCTLR_EL1::WXN::SET);
-    barrier::isb(barrier::SY);
+pub fn clean_dcache_range(start: usize, len: usize) {
+    let ctr: u64;
+    unsafe {
+        asm!("mrs {}, ctr_el0", out(reg) ctr, options(nomem, nostack, preserves_flags));
+    }
+    let line = 4usize << ((ctr >> 16) & 0xf); // DminLine
+    let end = start + len;
+    let mut p = start & !(line - 1);
+    while p < end {
+        unsafe { asm!("dc cvac, {}", in(reg) p, options(nostack)) };
+        p += line;
+    }
+    unsafe { asm!("dsb ish", options(nostack)) };
+}
+
+pub fn publish_for_secondaries() {
+    clean_dcache_range(
+        &CFG as *const MmuCfg as usize,
+        core::mem::size_of::<MmuCfg>(),
+    );
 }

@@ -37,7 +37,7 @@ impl Stack {
     }
 
     pub fn new() -> Option<Stack> {
-        let stack = frame_allocator::alloc_contiguous(STACK_FRAMES, 1)?;
+        let stack = frame_allocator::alloc_contiguous(STACK_FRAMES, 16)?;
 
         Some(Stack { stack })
     }
@@ -71,6 +71,8 @@ pub struct Thread {
     pub status: ThreadState,
     pub saved_frame: Option<FramePtr>,
     pub wake_in: Option<usize>,
+    pub wake_pending: bool,
+    pub on_cpu: bool,
     stack: Option<Stack>,
 }
 
@@ -94,6 +96,8 @@ impl Thread {
             saved_frame,
             stack: Some(stack),
             wake_in: None,
+            wake_pending: false,
+            on_cpu: false,
         })
     }
 
@@ -104,6 +108,8 @@ impl Thread {
             saved_frame: None,
             stack: None,
             wake_in: None,
+            wake_pending: false,
+            on_cpu: true,
         }
     }
 

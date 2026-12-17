@@ -1,11 +1,16 @@
 use core::fmt::{self, Write};
 use core::sync::atomic::{AtomicUsize, Ordering};
 
+use spinning_top::Spinlock;
+
 use crate::sync::IrqGuard;
 
 // Used until the DTB has been parsed
 const DEFAULT_UART_BASE: usize = 0x0900_0000;
 static UART_BASE: AtomicUsize = AtomicUsize::new(DEFAULT_UART_BASE);
+
+// Serializes console access across CPU cores
+static CONSOLE_LOCK: Spinlock<()> = Spinlock::new(());
 
 pub fn set_base(base: usize) {
     UART_BASE.store(base, Ordering::Relaxed);
@@ -24,6 +29,7 @@ unsafe fn putc(base: *mut u32, c: u8) {
 impl Write for Uart {
     fn write_str(&mut self, s: &str) -> fmt::Result {
         let base = UART_BASE.load(Ordering::Relaxed) as *mut u32;
+
         for b in s.bytes() {
             unsafe {
                 if b == b'\n' {
@@ -32,14 +38,19 @@ impl Write for Uart {
                 putc(base, b);
             }
         }
+
         Ok(())
     }
 }
 
 #[doc(hidden)]
 pub fn _print(args: fmt::Arguments) {
-    let _g = IrqGuard::new();
+    let _lock = CONSOLE_LOCK.lock();
+    let _irq_guard = IrqGuard::new();
+
     let _ = Uart.write_fmt(args);
+
+    drop(_lock);
 }
 
 #[macro_export]
@@ -55,6 +66,8 @@ macro_rules! println {
         $crate::print!("\n")
     };
     ($($arg:tt)*) => {
-        $crate::console::_print(::core::format_args!("{}\n", ::core::format_args!($($arg)*)))
+        $crate::console::_print(
+            ::core::format_args!("{}\n", ::core::format_args!($($arg)*))
+        )
     };
 }
