@@ -3,7 +3,7 @@ use core::ptr::read_volatile;
 use aarch64_cpu::registers::{MPIDR_EL1, Read};
 use fdt::{Fdt, standard_nodes::MemoryRegion};
 
-use crate::{cpu, frame_allocator::phys_to_virt, println, write_sys};
+use crate::{cpu, layout::PhysAddr, println, write_sys};
 
 const GICR_TYPER: usize = 8;
 const GICR_WAKER: usize = 0x14;
@@ -51,7 +51,7 @@ pub fn get_nstimer(fdt: &Fdt) -> Result<(u32, u32), GicSetupError> {
 
 unsafe fn enable_distributor_group1(gicd: usize) {
     unsafe {
-        let ctlr = phys_to_virt((gicd + GICD_CTLR) as u64) as *mut u32;
+        let ctlr = PhysAddr((gicd + GICD_CTLR) as u64).to_virt::<u32>();
 
         ctlr.write_volatile(
             ctlr.read_volatile()
@@ -88,7 +88,9 @@ pub(crate) unsafe fn find_redistributor(base: usize, size: usize, mpidr: u64) ->
 
     while offset + GICR_TYPER + 8 <= size {
         let typer = unsafe {
-            read_volatile(phys_to_virt((base + offset + GICR_TYPER) as u64) as *const u64)
+            PhysAddr((base + offset + GICR_TYPER) as u64)
+                .to_virt::<u64>()
+                .read_volatile()
         };
 
         let affinity = (typer >> 32) as u32;
@@ -115,7 +117,7 @@ pub(crate) unsafe fn find_redistributor(base: usize, size: usize, mpidr: u64) ->
 pub unsafe fn wake_redistributor(redistributor: usize) {
     unsafe {
         let mut timeout = 1000000;
-        let waker = phys_to_virt((redistributor + GICR_WAKER) as u64) as *mut u32;
+        let waker = PhysAddr((redistributor + GICR_WAKER) as u64).to_virt::<u32>();
 
         let mut value = waker.read_volatile();
         value &= !(1 << 1);
@@ -185,10 +187,10 @@ pub fn assign_redistributors(gicr: &MemoryRegion) {
 pub unsafe fn enable_intid(gicr: u64, intid: u32) {
     unsafe {
         let sgi = gicr + 0x10000;
-        let reg = |off: u64| phys_to_virt(sgi + off) as *mut u32;
-        let r32 = |base: u64, off: u64| phys_to_virt(base + off) as *mut u32;
+        let reg = |off: u64| PhysAddr(sgi + off).to_virt::<u32>();
+        let r32 = |base: u64, off: u64| PhysAddr(base + off).to_virt::<u32>();
 
-        (phys_to_virt(sgi + 0x400 + intid as u64) as *mut u8).write_volatile(0xa0);
+        (PhysAddr(sgi + 0x400 + intid as u64).to_virt::<u8>()).write_volatile(0xa0);
 
         reg(0x100).write_volatile(1 << intid);
 
@@ -206,13 +208,13 @@ pub unsafe fn enable_sgis(redistributor: usize) {
     let sgi = redistributor + 0x10000;
     unsafe {
         for intid in 0..8usize {
-            (phys_to_virt((sgi + 0x400 + intid) as u64) as *mut u8).write_volatile(0xa0);
+            (PhysAddr((sgi + 0x400 + intid) as u64).to_virt::<u8>()).write_volatile(0xa0);
         }
 
-        let isen = phys_to_virt((sgi + 0x100) as u64) as *mut u32;
+        let isen = PhysAddr((sgi + 0x100) as u64).to_virt::<u32>();
         isen.write_volatile(0xFFFF);
 
-        let ctlr = phys_to_virt(redistributor as u64) as *const u32;
+        let ctlr = PhysAddr(redistributor as u64).to_virt() as *const u32;
         while ctlr.read_volatile() & (1 << 3) != 0 {
             core::hint::spin_loop();
         }

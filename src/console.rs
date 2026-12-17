@@ -45,12 +45,10 @@ impl Write for Uart {
 
 #[doc(hidden)]
 pub fn _print(args: fmt::Arguments) {
-    let _lock = CONSOLE_LOCK.lock();
     let _irq_guard = IrqGuard::new();
+    let _lock = CONSOLE_LOCK.lock();
 
     let _ = Uart.write_fmt(args);
-
-    drop(_lock);
 }
 
 #[macro_export]

@@ -28,6 +28,7 @@ mod exceptions;
 mod frame_allocator;
 mod gic;
 mod irq;
+mod layout;
 mod mmu;
 mod sched;
 mod sync;
@@ -288,9 +289,12 @@ fn init_mmu(fdt: &Fdt, image: (u64, u64), dtb_ptr: u64) -> FreeList {
 fn init_heap() {
     let run = frame_allocator::alloc_contiguous(HEAP_FRAMES, 512)
         .expect("no contiguous memory for the heap");
-    let base = frame_allocator::phys_to_virt(run.addr);
     let size = HEAP_FRAMES * PAGE as usize;
-    unsafe { HEAP.lock().claim(base, size).expect("heap claim failed") };
+    unsafe {
+        HEAP.lock()
+            .claim(run.addr().to_virt::<u8>(), size)
+            .expect("heap claim failed")
+    };
 }
 
 fn init_cpu(is_secondary: bool) {

@@ -1,9 +1,8 @@
 use aarch64_cpu::asm::barrier;
 use aarch64_cpu::registers::*;
 
-use crate::cpu::{BOOT_CPU, PerCpu, with_cpu};
+use crate::cpu::{PerCpu, with_cpu};
 use crate::exceptions::TrapFrame;
-use crate::frame_allocator::phys_to_virt;
 use crate::sync::{IrqGuard, IrqLock};
 use crate::thread::{FramePtr, Thread, ThreadState};
 use crate::{cpu, gic, print, println};
@@ -167,28 +166,6 @@ impl Sched {
         self.ready.push_back(slot);
 
         Ok(slot)
-    }
-
-    pub fn dump(&self) {
-        let m = IrqGuard::new();
-        let cpu = cpu::this_cpu(&m);
-
-        for t in &self.threads {
-            if let Some(thread) = t {
-                println!("Thread id: {}, State: {:?}", thread.id, thread.status)
-            }
-        }
-
-        println!("Current thread id: {}", cpu.current.get().unwrap());
-
-        if let Some(thread) = &self.threads[cpu.current.get().unwrap()] {
-            print!("Current thread saved frame is ");
-            if thread.saved_frame.is_none() {
-                println!("None");
-            } else {
-                println!("not None (bad)");
-            }
-        }
     }
 
     pub fn switch(&mut self, frame: &mut TrapFrame) -> *mut TrapFrame {
@@ -368,7 +345,12 @@ pub fn timer_enable() {
 }
 
 pub fn dump() {
-    SCHED.with(|s| s.dump())
+    let snapshot: [Option<(usize, ThreadState)>; MAX_THREADS] =
+        SCHED.with(|s| core::array::from_fn(|i| s.threads[i].as_ref().map(|t| (t.id, t.status))));
+
+    for (id, state) in snapshot.into_iter().flatten() {
+        println!("Thread id: {id}, State: {state:?}");
+    }
 }
 
 fn reap_all() -> usize {

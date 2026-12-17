@@ -1,0 +1,14 @@
+pub const PHYS_OFFSET: u64 = 0;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct PhysAddr(pub u64);
+
+impl PhysAddr {
+    pub fn to_virt<T>(self) -> *mut T {
+        (self.0 + PHYS_OFFSET) as *mut T
+    }
+
+    pub fn from_virt<T>(p: *const T) -> Self {
+        PhysAddr(p as u64 - PHYS_OFFSET)
+    }
+}

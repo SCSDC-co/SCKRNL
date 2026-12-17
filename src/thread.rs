@@ -2,7 +2,7 @@ use core::{arch::asm, ptr::NonNull};
 
 use crate::{
     exceptions::TrapFrame,
-    frame_allocator::{self, PhysAddr, phys_to_virt},
+    frame_allocator::{self, Frame},
     mmu::PAGE,
 };
 const STACK_FRAMES: usize = 4;
@@ -24,16 +24,16 @@ pub enum ThreadCreateError {
 
 #[derive(Debug)]
 pub struct Stack {
-    stack: PhysAddr,
+    stack: Frame,
 }
 
 impl Stack {
-    pub fn base(&self) -> *mut u8 {
-        phys_to_virt(self.stack.addr)
+    pub fn base<T>(&self) -> *mut T {
+        self.stack.addr().to_virt::<T>()
     }
 
     pub fn head(&self) -> u64 {
-        (self.base() as usize + STACK_SIZE) as u64
+        (self.base::<usize>() as usize + STACK_SIZE) as u64
     }
 
     pub fn new() -> Option<Stack> {

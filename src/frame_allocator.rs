@@ -1,17 +1,25 @@
 #![allow(dead_code)]
-use crate::{FreeList, mmu::PAGE, sync::IrqLock};
+use crate::{FreeList, layout::PhysAddr, mmu::PAGE, sync::IrqLock};
 
 static FRAMES: IrqLock<Option<FrameAllocator>> = IrqLock::new(None);
 
-// Right now physical addresses match virtual ones
-pub fn phys_to_virt(phys: u64) -> *mut u8 {
-    phys as *mut u8
+#[derive(Debug)]
+pub struct Frame {
+    addr: PhysAddr,
 }
 
-#[derive(Debug)]
-pub struct PhysAddr {
-    pub addr: u64,
-    pub page: u64,
+impl Frame {
+    pub fn addr(&self) -> PhysAddr {
+        self.addr
+    }
+
+    pub fn page(&self) -> u64 {
+        with_frames(|f| f.address_to_page(self.addr))
+    }
+
+    fn page_in(&self, falloc: &FrameAllocator) -> u64 {
+        falloc.address_to_page(self.addr)
+    }
 }
 
 struct FrameAllocator {
@@ -112,7 +120,7 @@ impl FrameAllocator {
             .start;
 
         let bitmap =
-            unsafe { core::slice::from_raw_parts_mut(phys_to_virt(place) as *mut u64, words) };
+            unsafe { core::slice::from_raw_parts_mut(PhysAddr(place).to_virt::<u64>(), words) };
         bitmap.fill(u64::MAX);
 
         let mut a = FrameAllocator {
@@ -129,7 +137,7 @@ impl FrameAllocator {
         a
     }
 
-    pub fn alloc_contiguous(&mut self, count: usize, align: usize) -> Option<PhysAddr> {
+    pub fn alloc_contiguous(&mut self, count: usize, align: usize) -> Option<Frame> {
         assert!(count > 0 && align.is_power_of_two());
         let base = (self.start / PAGE) as usize;
         let mut i = self.hint;
@@ -145,9 +153,8 @@ impl FrameAllocator {
                     if first == free {
                         self.hint = first + count;
                     }
-                    return Some(PhysAddr {
-                        addr: self.start + first as u64 * PAGE,
-                        page: first as u64,
+                    return Some(Frame {
+                        addr: PhysAddr(self.start + first as u64 * PAGE),
                     });
                 }
                 Some(used) => i = used + 1,
@@ -155,12 +162,12 @@ impl FrameAllocator {
         }
     }
 
-    pub fn alloc_frame(&mut self) -> Option<PhysAddr> {
+    pub fn alloc_frame(&mut self) -> Option<Frame> {
         self.alloc_contiguous(1, 1)
     }
 
-    pub fn free_contiguous(&mut self, first: PhysAddr, count: usize) {
-        let p = first.page as usize;
+    pub fn free_contiguous(&mut self, first: Frame, count: usize) {
+        let p = first.page_in(self) as usize;
         assert!(
             count > 0 && p + count <= self.total,
             "free outside the managed range"
@@ -174,16 +181,16 @@ impl FrameAllocator {
         self.hint = self.hint.min(p);
     }
 
-    pub fn free_frame(&mut self, f: PhysAddr) {
+    pub fn free_frame(&mut self, f: Frame) {
         self.free_contiguous(f, 1);
     }
 
-    pub fn zero_frame(&mut self, f: &PhysAddr) -> Result<(), ()> {
-        let p = f.page as usize;
+    pub fn zero_frame(&mut self, f: &Frame) -> Result<(), ()> {
+        let p = f.page_in(self) as usize;
         if p >= self.total || !self.get_bit(p) {
             return Err(()); // not an allocated frame
         }
-        unsafe { core::ptr::write_bytes(phys_to_virt(f.addr), 0, PAGE as usize) };
+        unsafe { core::ptr::write_bytes(f.addr.to_virt::<u8>(), 0, PAGE as usize) };
         Ok(())
     }
 
@@ -195,8 +202,8 @@ impl FrameAllocator {
         self.meta_pages
     }
 
-    pub fn address_to_page(&self, address: u64) -> u64 {
-        (address - self.start) / PAGE
+    pub fn address_to_page(&self, address: PhysAddr) -> u64 {
+        (address.0 - self.start) / PAGE
     }
 
     pub fn page_to_address(&self, page: u64) -> u64 {
@@ -215,18 +222,18 @@ fn with_frames<R>(f: impl FnOnce(&mut FrameAllocator) -> R) -> R {
     FRAMES.with(|o| f(o.as_mut().expect("frame allocator not initialized")))
 }
 
-pub fn alloc_contiguous(count: usize, align: usize) -> Option<PhysAddr> {
+pub fn alloc_contiguous(count: usize, align: usize) -> Option<Frame> {
     with_frames(|a| a.alloc_contiguous(count, align))
 }
-pub fn alloc_frame() -> Option<PhysAddr> {
+pub fn alloc_frame() -> Option<Frame> {
     with_frames(|a| a.alloc_frame())
 }
 
-pub fn free_contiguous(p: PhysAddr, count: usize) {
+pub fn free_contiguous(p: Frame, count: usize) {
     with_frames(|a| a.free_contiguous(p, count))
 }
 
-pub fn free_frame(f: PhysAddr) {
+pub fn free_frame(f: Frame) {
     with_frames(|a| a.free_frame(f))
 }
 

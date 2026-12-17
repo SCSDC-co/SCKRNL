@@ -4,9 +4,7 @@ use core::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use crate::{
-    __rodata_end, __rodata_start, __text_end, __text_start, frame_allocator::phys_to_virt,
-};
+use crate::{__rodata_end, __rodata_start, __text_end, __text_start, layout::PhysAddr};
 
 pub const BLOCK_2M: u64 = 2 << 20;
 pub const PAGE: u64 = 4096;
@@ -197,13 +195,13 @@ unsafe fn l2_for(i1: usize) -> *mut u64 {
         let cur = entry.read();
         if cur & VALID != 0 {
             assert!(cur & 0b10 != 0, "a 1 GiB block is in the way");
-            return (cur & 0x0000_ffff_ffff_f000) as *mut u64;
+            return PhysAddr(cur & ADDR_MASK).to_virt();
         }
         let n = L2_USED;
         assert!(n < MAX_L2, "out of L2 tables");
         L2_USED = n + 1;
         let tbl = (&raw mut L2).cast::<Table>().add(n).cast::<u64>();
-        entry.write(tbl as u64 | TABLE);
+        entry.write(PhysAddr::from_virt(tbl).0 | TABLE);
         tbl
     }
 }
@@ -236,7 +234,7 @@ pub fn trim_ram(ram: &mut [Region]) {
 }
 
 unsafe fn table(pa: u64) -> &'static [u64; 512] {
-    unsafe { &*(phys_to_virt(pa) as *const [u64; 512]) }
+    unsafe { &*(PhysAddr(pa).to_virt() as *const [u64; 512]) }
 }
 
 pub fn attrs_for_page(pa: u64) -> u64 {
