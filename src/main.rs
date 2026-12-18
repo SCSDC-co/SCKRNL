@@ -3,7 +3,7 @@
 
 use crate::cpu::with_cpu;
 use crate::irq::SGI_PANIC;
-use crate::layout::{HIGH_BASE, PhysAddr};
+use crate::layout::PhysAddr;
 use crate::mmu::PAGE;
 use crate::sched::special_threads::idle;
 use crate::sync::RawIrqSpinlock;
@@ -75,7 +75,15 @@ macro_rules! write_sys {
     }};
 }
 
-global_asm!(include_str!("boot.s"));
+global_asm!(
+    include_str!("boot.s"),
+    PHYS_OFFSET = const layout::PHYS_OFFSET,
+    MAIR = const mmu::MAIR,
+    TCR_BASE = const mmu::TCR_BASE,
+    SCTLR_BASE = const mmu::SCTLR_BASE,
+    DEVICE = const mmu::DEVICE,
+    EARLY_RAM = const mmu::EARLY_RAM,
+);
 
 const NONE: Region = Region { base: 0, size: 0 };
 
@@ -345,8 +353,15 @@ fn init_cpu(is_secondary: bool) {
 
 #[unsafe(no_mangle)]
 #[allow(unreachable_code)]
-pub extern "C" fn kmain(dtb_ptr: usize) -> ! {
+pub extern "C" fn kmain(dtb_ptr: u64) -> ! {
     cpu::init_boot_cpu();
+
+    let image_start = PhysAddr::from_virt(addr_of!(__image_start)).0;
+    assert_eq!(
+        dtb_ptr >> 30,
+        image_start >> 30,
+        "DTB and kernel image must be in the same GiB (early mapping)"
+    );
 
     let el: u64;
     unsafe { asm!("mrs {}, CurrentEL", out(reg) el) };
@@ -356,7 +371,7 @@ pub extern "C" fn kmain(dtb_ptr: usize) -> ! {
         PhysAddr::from_virt(&raw const __image_end).0,
     );
 
-    let fdt = unsafe { Fdt::from_ptr(PhysAddr(dtb_ptr as u64).to_virt()) }.expect("FDT Error");
+    let fdt = unsafe { Fdt::from_ptr(PhysAddr(dtb_ptr).to_virt()) }.expect("FDT Error");
 
     if let Some(console) = fdt.chosen().stdout() {
         if let Some(reg) = console.reg().and_then(|mut r| r.next()) {
@@ -364,7 +379,7 @@ pub extern "C" fn kmain(dtb_ptr: usize) -> ! {
         }
     }
 
-    let free = init_mmu(&fdt, image, dtb_ptr as u64);
+    let free = init_mmu(&fdt, image, dtb_ptr);
 
     let (gicr, _gicd) = gic::init_distributor(&fdt);
 
@@ -418,7 +433,7 @@ pub extern "C" fn kmain(dtb_ptr: usize) -> ! {
         let result = smc(
             0xC4000003,
             cpu.mpidr.get(),
-            PhysAddr::from_virt(addr_of!(secondary_entry)).0,
+            addr_of!(secondary_entry) as u64,
             cpu.stack_top
                 .get()
                 .unwrap_or_else(|| panic!("Missing stack for cpu {}", cpu.id.get())),

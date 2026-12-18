@@ -1,8 +1,6 @@
-use core::arch::asm;
 
 use crate::{
-    exceptions::TrapFrame,
-    gic, println, read_sys,
+    exceptions::TrapFrame, read_sys,
     sched::{self, TICK_HZ},
     write_sys,
 };

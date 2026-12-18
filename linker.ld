@@ -7,6 +7,7 @@ SECTIONS {
     __text_start = .;
     .text : {
         KEEP(*(.text.boot))
+        *(.idmap.text)
         KEEP(*(.text.vectors))
         *(.text .text.*)
     }
@@ -19,7 +20,10 @@ SECTIONS {
     __rodata_end = .;
 
     __data_start = .;
-    .data : { *(.data .data.*) }
+    .data : {
+        *(.idmap.data)
+        *(.data .data.*)
+    }
 
     .bss : ALIGN(4096) {
         __bss_start = .;

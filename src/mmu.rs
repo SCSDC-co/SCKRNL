@@ -15,7 +15,7 @@ pub const PAGE: u64 = 4096;
 const ATTR_DEVICE: u64 = 0;
 const ATTR_NORMAL: u64 = 1;
 
-const SCTLR_BASE: u64 = 0x30d0_0800;
+pub(crate) const SCTLR_BASE: u64 = 0x30d0_0800;
 const SCTLR_M: u64 = 1 << 0;
 const SCTLR_C: u64 = 1 << 2;
 const SCTLR_I: u64 = 1 << 12;
@@ -30,7 +30,7 @@ pub(crate) const PXN: u64 = 1 << 53;
 const UXN: u64 = 1 << 54;
 
 const NORMAL_RW: u64 = VALID | (ATTR_NORMAL << 2) | SH_INNER | AF | PXN | UXN;
-const DEVICE: u64 = VALID | (ATTR_DEVICE << 2) | SH_OUTER | AF | PXN | UXN;
+pub(crate) const DEVICE: u64 = VALID | (ATTR_DEVICE << 2) | SH_OUTER | AF | PXN | UXN;
 
 const PAGE_DESC: u64 = 0b11;
 pub(crate) const AP_RO: u64 = 1 << 7;
@@ -39,6 +39,8 @@ const NORMAL_PAGE: u64 = PAGE_DESC | (ATTR_NORMAL << 2) | SH_INNER | AF;
 const KTEXT: u64 = NORMAL_PAGE | AP_RO | UXN; // RX
 const KRODATA: u64 = NORMAL_PAGE | AP_RO | PXN | UXN; // RO
 const KDATA: u64 = NORMAL_PAGE | PXN | UXN; // RW
+
+pub(crate) const EARLY_RAM: u64 = VALID | (ATTR_NORMAL << 2) | SH_INNER | AF;
 
 pub const MAIR: u64 = 0x0044_ff04;
 pub const TCR_BASE: u64 = 0xB519_3519;
@@ -381,6 +383,10 @@ pub unsafe fn init(root: u64) {
     unsafe { asm!("dsb ish", options(nostack)) };
 }
 
+unsafe extern "C" {
+    fn idmap_set_ttbr1(root: u64);
+}
+
 pub unsafe fn activate() {
     let mair = CFG.mair.load(Ordering::Relaxed);
     let tcr = CFG.tcr.load(Ordering::Relaxed);
@@ -388,22 +394,21 @@ pub unsafe fn activate() {
     let ttbr1 = CFG.ttbr1.load(Ordering::Relaxed);
     assert!(tcr != 0 && root != 0, "mmu::activate() before mmu::init()");
 
-    MAIR_EL1.set(mair);
-    TCR_EL1.set(tcr);
+    assert_eq!(
+        MAIR_EL1.get(),
+        mair,
+        "early MAIR differs from the final one"
+    );
+    assert_eq!(TCR_EL1.get(), tcr, "early TCR differs from the final one");
+
+    unsafe { idmap_set_ttbr1(ttbr1) };
     TTBR0_EL1.set(root);
-    TTBR1_EL1.set(ttbr1);
     barrier::isb(barrier::SY);
 
-    unsafe { asm!("tlbi vmalle1", "ic iallu", "dsb nsh", options(nostack)) };
+    unsafe { asm!("tlbi vmalle1", "dsb nsh", options(nostack)) };
     barrier::isb(barrier::SY);
 
-    SCTLR_EL1.set(SCTLR_BASE | SCTLR_M);
-    barrier::isb(barrier::SY);
-    SCTLR_EL1.set(SCTLR_BASE | SCTLR_M | SCTLR_C);
-    barrier::isb(barrier::SY);
-    SCTLR_EL1.set(SCTLR_BASE | SCTLR_M | SCTLR_C | SCTLR_I);
-    barrier::isb(barrier::SY);
-    SCTLR_EL1.set(SCTLR_BASE | SCTLR_M | SCTLR_C | SCTLR_I | SCTLR_WXN);
+    SCTLR_EL1.set(SCTLR_EL1.get() | SCTLR_WXN);
     barrier::isb(barrier::SY);
 }
 
