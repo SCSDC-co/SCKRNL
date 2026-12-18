@@ -565,9 +565,10 @@ fn test_fault() {
 fn panic(info: &PanicInfo) -> ! {
     gic::mask_interrupts();
 
-    if !PANICKING.load(Ordering::Acquire) {
-        PANICKING.store(true, Ordering::Release);
-
+    if PANICKING
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok()
+    {
         let cpu_id = with_cpu(|cpu| cpu.id.get());
         for cpu in cpu::cpus() {
             if cpu.id.get() != cpu_id {
