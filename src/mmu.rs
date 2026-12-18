@@ -40,6 +40,9 @@ const KTEXT: u64 = NORMAL_PAGE | AP_RO | UXN; // RX
 const KRODATA: u64 = NORMAL_PAGE | AP_RO | PXN | UXN; // RO
 const KDATA: u64 = NORMAL_PAGE | PXN | UXN; // RW
 
+pub const MAIR: u64 = 0x0044_ff04;
+pub const TCR_BASE: u64 = 0xB519_3519;
+
 pub(crate) const ADDR_MASK: u64 = 0x0000_ffff_ffff_f000;
 
 #[repr(C, align(64))]
@@ -364,38 +367,12 @@ pub unsafe fn init(root: u64) {
     }
     parange &= 0b1111;
 
-    let ips = match parange {
-        0 => TCR_EL1::IPS::Bits_32,
-        1 => TCR_EL1::IPS::Bits_36,
-        2 => TCR_EL1::IPS::Bits_40,
-        3 => TCR_EL1::IPS::Bits_42,
-        4 => TCR_EL1::IPS::Bits_44,
-        _ => TCR_EL1::IPS::Bits_48,
-    };
-
     // Written here only to build the values; read back so every core gets
     // exactly what the boot core got.
-    MAIR_EL1.write(
-        MAIR_EL1::Attr0_Device::nonGathering_nonReordering_EarlyWriteAck
-            + MAIR_EL1::Attr1_Normal_Outer::WriteBack_NonTransient_ReadWriteAlloc
-            + MAIR_EL1::Attr1_Normal_Inner::WriteBack_NonTransient_ReadWriteAlloc
-            + MAIR_EL1::Attr2_Normal_Outer::NonCacheable
-            + MAIR_EL1::Attr2_Normal_Inner::NonCacheable,
-    );
-    TCR_EL1.write(
-        TCR_EL1::T0SZ.val(25)
-            + TCR_EL1::TG0::KiB_4
-            + TCR_EL1::SH0::Inner
-            + TCR_EL1::ORGN0::WriteBack_ReadAlloc_WriteAlloc_Cacheable
-            + TCR_EL1::IRGN0::WriteBack_ReadAlloc_WriteAlloc_Cacheable
-            + ips
-            + TCR_EL1::T1SZ.val(25)
-            + TCR_EL1::SH1::Inner
-            + TCR_EL1::ORGN1::WriteBack_ReadAlloc_WriteAlloc_Cacheable
-            + TCR_EL1::IRGN1::WriteBack_ReadAlloc_WriteAlloc_Cacheable
-            + TCR_EL1::EPD1::CLEAR
-            + TCR_EL1::TG1::KiB_4,
-    );
+
+    let ips = (parange & 0xf).min(5) << 32;
+    MAIR_EL1.set(MAIR);
+    TCR_EL1.set(TCR_BASE | ips);
 
     CFG.mair.store(MAIR_EL1.get(), Ordering::Relaxed);
     CFG.tcr.store(TCR_EL1.get(), Ordering::Relaxed);
