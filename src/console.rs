@@ -17,6 +17,10 @@ pub fn set_base(base: usize) {
     UART_BASE.store(base, Ordering::Relaxed);
 }
 
+pub fn get_base() -> usize {
+    UART_BASE.load(Ordering::Relaxed)
+}
+
 pub struct Uart;
 
 unsafe fn putc(base: *mut u32, c: u8) {

@@ -408,12 +408,13 @@ pub unsafe fn activate() {
     let mair = CFG.mair.load(Ordering::Relaxed);
     let tcr = CFG.tcr.load(Ordering::Relaxed);
     let root = CFG.root.load(Ordering::Relaxed);
+    let ttbr1 = CFG.ttbr1.load(Ordering::Relaxed);
     assert!(tcr != 0 && root != 0, "mmu::activate() before mmu::init()");
 
     MAIR_EL1.set(mair);
     TCR_EL1.set(tcr);
     TTBR0_EL1.set(root);
-    TTBR1_EL1.set(root);
+    TTBR1_EL1.set(ttbr1);
     barrier::isb(barrier::SY);
 
     unsafe { asm!("tlbi vmalle1", "ic iallu", "dsb nsh", options(nostack)) };

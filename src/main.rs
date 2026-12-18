@@ -39,6 +39,12 @@ mod thread;
 #[cfg(feature = "sched-tests")]
 mod sched_tests;
 
+#[cfg(feature = "cpu-tests")]
+mod cpu_tests;
+
+#[cfg(feature = "mmu-tests")]
+mod mmu_tests;
+
 extern crate alloc;
 
 #[global_allocator]
@@ -298,6 +304,9 @@ fn init_cpu(is_secondary: bool) {
         }
     }
 
+    #[cfg(feature = "mmu-tests")]
+    mmu_tests::mmu_tests();
+
     if is_secondary {
         let mpidr = MPIDR_EL1.get() & cpu::MPIDR_AFFINITY_MASK;
         if let Some(cpu) = cpu::cpus().iter().find(|cpu| cpu.mpidr.get() == mpidr) {
@@ -324,6 +333,9 @@ fn init_cpu(is_secondary: bool) {
         unsafe {
             gic::enable_sgis(cpu.redistributor.get().unwrap());
         }
+
+        #[cfg(feature = "cpu-tests")]
+        cpu_tests::cpu_tests(cpu);
 
         write_sys!("S3_0_C4_C6_0", 0xffu64);
         gic::enable_interrupts();
