@@ -1,3 +1,4 @@
+pub const HIGH_BASE: u64 = 0xFFFF_FF80_0000_0000;
 pub const PHYS_OFFSET: u64 = 0;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]

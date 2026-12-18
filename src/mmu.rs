@@ -4,7 +4,10 @@ use core::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use crate::{__rodata_end, __rodata_start, __text_end, __text_start, layout::PhysAddr};
+use crate::{
+    __rodata_end, __rodata_start, __text_end, __text_start,
+    layout::{HIGH_BASE, PhysAddr},
+};
 
 pub const BLOCK_2M: u64 = 2 << 20;
 pub const PAGE: u64 = 4096;
@@ -44,11 +47,13 @@ struct MmuCfg {
     mair: AtomicU64,
     tcr: AtomicU64,
     root: AtomicU64,
+    ttbr1: AtomicU64,
 }
 
 static CFG: MmuCfg = MmuCfg {
     mair: AtomicU64::new(0),
     tcr: AtomicU64::new(0),
+    ttbr1: AtomicU64::new(0),
     root: AtomicU64::new(0),
 };
 
@@ -255,13 +260,13 @@ pub fn attrs_for_page(pa: u64) -> u64 {
     }
 }
 
-pub fn walk(root: u64, f: &mut impl FnMut(u64, u64, u64)) {
+pub fn walk(root: u64, is_ttbr1: bool, f: &mut impl FnMut(u64, u64, u64)) {
     unsafe {
         for (i1, &d1) in table(root).iter().enumerate() {
             if d1 & 1 == 0 {
                 continue;
             }
-            let va1 = (i1 as u64) << 30;
+            let va1 = if is_ttbr1 { HIGH_BASE } else { 0 } | (i1 as u64) << 30;
             if d1 & 2 == 0 {
                 f(va1, 1 << 30, d1);
                 continue;
@@ -384,13 +389,18 @@ pub unsafe fn init(root: u64) {
             + TCR_EL1::ORGN0::WriteBack_ReadAlloc_WriteAlloc_Cacheable
             + TCR_EL1::IRGN0::WriteBack_ReadAlloc_WriteAlloc_Cacheable
             + ips
-            + TCR_EL1::EPD1.val(1)
-            + TCR_EL1::TG1.val(0b10),
+            + TCR_EL1::T1SZ.val(25)
+            + TCR_EL1::SH1::Inner
+            + TCR_EL1::ORGN1::WriteBack_ReadAlloc_WriteAlloc_Cacheable
+            + TCR_EL1::IRGN1::WriteBack_ReadAlloc_WriteAlloc_Cacheable
+            + TCR_EL1::EPD1::CLEAR
+            + TCR_EL1::TG1::KiB_4,
     );
 
     CFG.mair.store(MAIR_EL1.get(), Ordering::Relaxed);
     CFG.tcr.store(TCR_EL1.get(), Ordering::Relaxed);
     CFG.root.store(root, Ordering::Relaxed);
+    CFG.ttbr1.store(root, Ordering::Relaxed);
     unsafe { asm!("dsb ish", options(nostack)) };
 }
 
@@ -403,6 +413,7 @@ pub unsafe fn activate() {
     MAIR_EL1.set(mair);
     TCR_EL1.set(tcr);
     TTBR0_EL1.set(root);
+    TTBR1_EL1.set(root);
     barrier::isb(barrier::SY);
 
     unsafe { asm!("tlbi vmalle1", "ic iallu", "dsb nsh", options(nostack)) };
@@ -423,7 +434,7 @@ pub fn is_active() -> bool {
 }
 
 pub fn audit_wx(root: u64) {
-    walk(root, &mut |va, size, d| {
+    walk(root, false, &mut |va, size, d| {
         assert!(
             !(d & AP_RO == 0 && d & PXN == 0),
             "W+X mapping at {va:#x} (+{size:#x})"

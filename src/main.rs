@@ -3,7 +3,7 @@
 
 use crate::cpu::with_cpu;
 use crate::irq::SGI_PANIC;
-use crate::layout::PhysAddr;
+use crate::layout::{HIGH_BASE, PhysAddr};
 use crate::mmu::PAGE;
 use crate::sched::special_threads::idle;
 use crate::sync::RawIrqSpinlock;
@@ -270,13 +270,6 @@ fn init_mmu(fdt: &Fdt, image: (u64, u64), dtb_ptr: u64) -> FreeList {
     }
 
     println!("Free: {} MiB", ranges.total() >> 20);
-
-    mmu::walk(map, &mut |va, size, d| {
-        assert!(
-            !(d & mmu::AP_RO == 0 && d & mmu::PXN == 0),
-            "W+X mapping at {va:#x} (+{size:#x})"
-        );
-    });
 
     mmu::audit_wx(map);
 
