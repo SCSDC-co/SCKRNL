@@ -5,9 +5,11 @@ edition = "2024"
 license = "MPL-2.0"
 
 [features]
-tests = ["fault-tests", "sched-tests"]
+tests = ["fault-tests", "sched-tests", "cpu-tests", "mmu-tests"]
 fault-tests = []
 sched-tests = []
+cpu-tests = []
+mmu-tests = []
 
 [profile.dev]
 panic = "abort"

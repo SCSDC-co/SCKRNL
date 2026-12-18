@@ -3,7 +3,7 @@
 
 use crate::cpu::with_cpu;
 use crate::irq::SGI_PANIC;
-use crate::layout::PhysAddr;
+use crate::layout::{HIGH_BASE, PhysAddr};
 use crate::mmu::PAGE;
 use crate::sched::special_threads::idle;
 use crate::sync::RawIrqSpinlock;
@@ -38,6 +38,12 @@ mod thread;
 
 #[cfg(feature = "sched-tests")]
 mod sched_tests;
+
+#[cfg(feature = "cpu-tests")]
+mod cpu_tests;
+
+#[cfg(feature = "mmu-tests")]
+mod mmu_tests;
 
 extern crate alloc;
 
@@ -271,13 +277,6 @@ fn init_mmu(fdt: &Fdt, image: (u64, u64), dtb_ptr: u64) -> FreeList {
 
     println!("Free: {} MiB", ranges.total() >> 20);
 
-    mmu::walk(map, &mut |va, size, d| {
-        assert!(
-            !(d & mmu::AP_RO == 0 && d & mmu::PXN == 0),
-            "W+X mapping at {va:#x} (+{size:#x})"
-        );
-    });
-
     mmu::audit_wx(map);
 
     unsafe {
@@ -305,6 +304,9 @@ fn init_cpu(is_secondary: bool) {
         }
     }
 
+    #[cfg(feature = "mmu-tests")]
+    mmu_tests::mmu_tests();
+
     if is_secondary {
         let mpidr = MPIDR_EL1.get() & cpu::MPIDR_AFFINITY_MASK;
         if let Some(cpu) = cpu::cpus().iter().find(|cpu| cpu.mpidr.get() == mpidr) {
@@ -331,6 +333,9 @@ fn init_cpu(is_secondary: bool) {
         unsafe {
             gic::enable_sgis(cpu.redistributor.get().unwrap());
         }
+
+        #[cfg(feature = "cpu-tests")]
+        cpu_tests::cpu_tests(cpu);
 
         write_sys!("S3_0_C4_C6_0", 0xffu64);
         gic::enable_interrupts();

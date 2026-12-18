@@ -58,3 +58,15 @@ for _, ev in ipairs({ "event_terminated", "event_exited" }) do
 	dap.listeners.after[ev]["kernel"] = stop_qemu
 end
 dap.listeners.before.disconnect["kernel"] = stop_qemu
+
+vim.lsp.config("rust_analyzer", {
+	settings = {
+		["rust-analyzer"] = {
+			cargo = {
+				cfgs = {
+					'!feature="my_feature"',
+				},
+			},
+		},
+	},
+})
