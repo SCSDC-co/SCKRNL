@@ -201,7 +201,7 @@ fn init_mmu(fdt: &Fdt, image: (u64, u64), dtb_ptr: u64) -> FreeList {
 
     mmu::trim_ram(&mut mem[..nmem]);
 
-    let map = unsafe { mmu::build_identity_map(&mem, &devices, image) };
+    let map = unsafe { mmu::build_linear_map(&mem, &devices, image) };
 
     let mut ranges = FreeList::new();
 
@@ -583,6 +583,9 @@ fn test_fault() {
         start, end,
         "Leaks found. Start free memory: {start} bytes, end free memory: {end} bytes"
     );
+
+    println!("Jumping to address 0 (TTBR0 owned, empty table)");
+    unsafe { asm!("br {}", in(reg) 0u64) }
 }
 
 #[panic_handler]

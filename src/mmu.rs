@@ -52,7 +52,7 @@ pub(crate) const ADDR_MASK: u64 = 0x0000_ffff_ffff_f000;
 struct MmuCfg {
     mair: AtomicU64,
     tcr: AtomicU64,
-    root: AtomicU64,
+    ttbr0: AtomicU64,
     ttbr1: AtomicU64,
 }
 
@@ -60,14 +60,15 @@ static CFG: MmuCfg = MmuCfg {
     mair: AtomicU64::new(0),
     tcr: AtomicU64::new(0),
     ttbr1: AtomicU64::new(0),
-    root: AtomicU64::new(0),
+    ttbr0: AtomicU64::new(0),
 };
 
 #[repr(C, align(4096))]
 pub struct Table([u64; 512]);
 
 const MAX_L2: usize = 8;
-static mut ROOT: Table = Table([0; 512]);
+static EMPTY_MAP: Table = Table([0; 512]);
+static mut TTBR1_MAP: Table = Table([0; 512]);
 static mut L2: [Table; MAX_L2] = [const { Table([0; 512]) }; MAX_L2];
 static mut L2_USED: usize = 0;
 const MAX_L3: usize = 4;
@@ -202,7 +203,7 @@ pub const fn align_up(x: u64, a: u64) -> u64 {
 
 unsafe fn l2_for(i1: usize) -> *mut u64 {
     unsafe {
-        let entry = (&raw mut ROOT).cast::<u64>().add(i1);
+        let entry = (&raw mut TTBR1_MAP).cast::<u64>().add(i1);
         let cur = entry.read();
         if cur & VALID != 0 {
             assert!(cur & 0b10 != 0, "a 1 GiB block is in the way");
@@ -314,7 +315,7 @@ unsafe fn map_image_block(block_pa: u64) {
     }
 }
 
-pub unsafe fn build_identity_map(ram: &[Region], devices: &[Region], image: (u64, u64)) -> u64 {
+pub unsafe fn build_linear_map(ram: &[Region], devices: &[Region], image: (u64, u64)) -> u64 {
     let (ts, te) = (
         PhysAddr::from_virt(&raw const __text_start).0,
         PhysAddr::from_virt(&raw const __text_end).0,
@@ -356,7 +357,7 @@ pub unsafe fn build_identity_map(ram: &[Region], devices: &[Region], image: (u64
         unsafe { map_blocks(start, end, |_| DEVICE) };
     }
     unsafe { core::arch::asm!("dsb ish", options(nostack)) };
-    PhysAddr::from_virt(&raw const ROOT).0
+    PhysAddr::from_virt(&raw const TTBR1_MAP).0
 }
 
 pub unsafe fn init(root: u64) {
@@ -378,7 +379,10 @@ pub unsafe fn init(root: u64) {
 
     CFG.mair.store(MAIR_EL1.get(), Ordering::Relaxed);
     CFG.tcr.store(TCR_EL1.get(), Ordering::Relaxed);
-    CFG.root.store(root, Ordering::Relaxed);
+    CFG.ttbr0.store(
+        PhysAddr::from_virt(&raw const EMPTY_MAP).0,
+        Ordering::Relaxed,
+    );
     CFG.ttbr1.store(root, Ordering::Relaxed);
     unsafe { asm!("dsb ish", options(nostack)) };
 }
@@ -390,7 +394,7 @@ unsafe extern "C" {
 pub unsafe fn activate() {
     let mair = CFG.mair.load(Ordering::Relaxed);
     let tcr = CFG.tcr.load(Ordering::Relaxed);
-    let root = CFG.root.load(Ordering::Relaxed);
+    let root = CFG.ttbr0.load(Ordering::Relaxed);
     let ttbr1 = CFG.ttbr1.load(Ordering::Relaxed);
     assert!(tcr != 0 && root != 0, "mmu::activate() before mmu::init()");
 
@@ -417,7 +421,7 @@ pub fn is_active() -> bool {
 }
 
 pub fn audit_wx(root: u64) {
-    walk(root, false, &mut |va, size, d| {
+    walk(root, true, &mut |va, size, d| {
         assert!(
             !(d & AP_RO == 0 && d & PXN == 0),
             "W+X mapping at {va:#x} (+{size:#x})"

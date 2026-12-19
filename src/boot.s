@@ -68,7 +68,7 @@ _real_start:
     ldr     x1, ={DEVICE}
     mov     x2, #512
     mov     x3, x0
-    mov     x7, #0x40000000             // 1 GiB
+    mov     x7, #0x40000000
 1:  str     x1, [x3], #8
     add     x1, x1, x7
     subs    x2, x2, #1

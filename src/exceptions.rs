@@ -72,6 +72,17 @@ extern "C" fn handle_exception(frame: &mut TrapFrame, index: u64) -> *mut TrapFr
         return frame as *mut TrapFrame;
     }
 
+    #[cfg(feature = "mmu-tests")]
+    {
+        let ec = (frame.esr >> 26) & 0x3f;
+        let dfsc = frame.esr & 0x3f;
+        if ec == 0x25 && (dfsc & 0b111100) == 0b000100 && frame.far == 0 {
+            println!("\nTTBR0 address exception test, returning to kernel...\n");
+            frame.elr += 4;
+            return frame as *mut TrapFrame;
+        }
+    }
+
     if IN_HANDLER.swap(true, Ordering::AcqRel) {
         loop {
             semihost_exit(2)
