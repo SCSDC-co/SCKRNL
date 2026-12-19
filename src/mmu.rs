@@ -5,7 +5,8 @@ use core::{
 };
 
 use crate::{
-    __rodata_end, __rodata_start, __text_end, __text_start,
+    __idmap_data_end, __idmap_data_start, __idmap_text_end, __idmap_text_start, __rodata_end,
+    __rodata_start, __text_end, __text_start,
     layout::{HIGH_BASE, PhysAddr},
 };
 
@@ -15,7 +16,7 @@ pub const PAGE: u64 = 4096;
 const ATTR_DEVICE: u64 = 0;
 const ATTR_NORMAL: u64 = 1;
 
-const SCTLR_BASE: u64 = 0x30d0_0800;
+pub(crate) const SCTLR_BASE: u64 = 0x30d0_0800;
 const SCTLR_M: u64 = 1 << 0;
 const SCTLR_C: u64 = 1 << 2;
 const SCTLR_I: u64 = 1 << 12;
@@ -30,7 +31,7 @@ pub(crate) const PXN: u64 = 1 << 53;
 const UXN: u64 = 1 << 54;
 
 const NORMAL_RW: u64 = VALID | (ATTR_NORMAL << 2) | SH_INNER | AF | PXN | UXN;
-const DEVICE: u64 = VALID | (ATTR_DEVICE << 2) | SH_OUTER | AF | PXN | UXN;
+pub(crate) const DEVICE: u64 = VALID | (ATTR_DEVICE << 2) | SH_OUTER | AF | PXN | UXN;
 
 const PAGE_DESC: u64 = 0b11;
 pub(crate) const AP_RO: u64 = 1 << 7;
@@ -39,6 +40,11 @@ const NORMAL_PAGE: u64 = PAGE_DESC | (ATTR_NORMAL << 2) | SH_INNER | AF;
 const KTEXT: u64 = NORMAL_PAGE | AP_RO | UXN; // RX
 const KRODATA: u64 = NORMAL_PAGE | AP_RO | PXN | UXN; // RO
 const KDATA: u64 = NORMAL_PAGE | PXN | UXN; // RW
+
+pub(crate) const EARLY_RAM: u64 = VALID | (ATTR_NORMAL << 2) | SH_INNER | AF;
+
+pub const MAIR: u64 = 0x0044_ff04;
+pub const TCR_BASE: u64 = 0xB519_3519;
 
 pub(crate) const ADDR_MASK: u64 = 0x0000_ffff_ffff_f000;
 
@@ -243,17 +249,16 @@ unsafe fn table(pa: u64) -> &'static [u64; 512] {
 }
 
 pub fn attrs_for_page(pa: u64) -> u64 {
-    let (ts, te) = (
-        PhysAddr::from_virt(&raw const __text_start).0,
-        PhysAddr::from_virt(&raw const __text_end).0,
-    );
-    let (rs, re) = (
-        PhysAddr::from_virt(&raw const __rodata_start).0,
-        PhysAddr::from_virt(&raw const __rodata_end).0,
-    );
-    if pa >= ts && pa < te {
+    let range = |a: &u8, b: &u8| PhysAddr::from_virt(a).0..PhysAddr::from_virt(b).0;
+
+    let text = range(unsafe { &__text_start }, unsafe { &__text_end });
+    let rodata = range(unsafe { &__rodata_start }, unsafe { &__rodata_end });
+    let idmap_text = range(unsafe { &__idmap_text_start }, unsafe { &__idmap_text_end });
+    let idmap_data = range(unsafe { &__idmap_data_start }, unsafe { &__idmap_data_end });
+
+    if text.contains(&pa) || idmap_text.contains(&pa) {
         KTEXT
-    } else if pa >= rs && pa < re {
+    } else if rodata.contains(&pa) || idmap_data.contains(&pa) {
         KRODATA
     } else {
         KDATA
@@ -364,44 +369,22 @@ pub unsafe fn init(root: u64) {
     }
     parange &= 0b1111;
 
-    let ips = match parange {
-        0 => TCR_EL1::IPS::Bits_32,
-        1 => TCR_EL1::IPS::Bits_36,
-        2 => TCR_EL1::IPS::Bits_40,
-        3 => TCR_EL1::IPS::Bits_42,
-        4 => TCR_EL1::IPS::Bits_44,
-        _ => TCR_EL1::IPS::Bits_48,
-    };
-
     // Written here only to build the values; read back so every core gets
     // exactly what the boot core got.
-    MAIR_EL1.write(
-        MAIR_EL1::Attr0_Device::nonGathering_nonReordering_EarlyWriteAck
-            + MAIR_EL1::Attr1_Normal_Outer::WriteBack_NonTransient_ReadWriteAlloc
-            + MAIR_EL1::Attr1_Normal_Inner::WriteBack_NonTransient_ReadWriteAlloc
-            + MAIR_EL1::Attr2_Normal_Outer::NonCacheable
-            + MAIR_EL1::Attr2_Normal_Inner::NonCacheable,
-    );
-    TCR_EL1.write(
-        TCR_EL1::T0SZ.val(25)
-            + TCR_EL1::TG0::KiB_4
-            + TCR_EL1::SH0::Inner
-            + TCR_EL1::ORGN0::WriteBack_ReadAlloc_WriteAlloc_Cacheable
-            + TCR_EL1::IRGN0::WriteBack_ReadAlloc_WriteAlloc_Cacheable
-            + ips
-            + TCR_EL1::T1SZ.val(25)
-            + TCR_EL1::SH1::Inner
-            + TCR_EL1::ORGN1::WriteBack_ReadAlloc_WriteAlloc_Cacheable
-            + TCR_EL1::IRGN1::WriteBack_ReadAlloc_WriteAlloc_Cacheable
-            + TCR_EL1::EPD1::CLEAR
-            + TCR_EL1::TG1::KiB_4,
-    );
+
+    let ips = (parange & 0xf).min(5) << 32;
+    MAIR_EL1.set(MAIR);
+    TCR_EL1.set(TCR_BASE | ips);
 
     CFG.mair.store(MAIR_EL1.get(), Ordering::Relaxed);
     CFG.tcr.store(TCR_EL1.get(), Ordering::Relaxed);
     CFG.root.store(root, Ordering::Relaxed);
     CFG.ttbr1.store(root, Ordering::Relaxed);
     unsafe { asm!("dsb ish", options(nostack)) };
+}
+
+unsafe extern "C" {
+    fn idmap_set_ttbr1(root: u64);
 }
 
 pub unsafe fn activate() {
@@ -411,22 +394,21 @@ pub unsafe fn activate() {
     let ttbr1 = CFG.ttbr1.load(Ordering::Relaxed);
     assert!(tcr != 0 && root != 0, "mmu::activate() before mmu::init()");
 
-    MAIR_EL1.set(mair);
-    TCR_EL1.set(tcr);
+    assert_eq!(
+        MAIR_EL1.get(),
+        mair,
+        "early MAIR differs from the final one"
+    );
+    assert_eq!(TCR_EL1.get(), tcr, "early TCR differs from the final one");
+
+    unsafe { idmap_set_ttbr1(ttbr1) };
     TTBR0_EL1.set(root);
-    TTBR1_EL1.set(ttbr1);
     barrier::isb(barrier::SY);
 
-    unsafe { asm!("tlbi vmalle1", "ic iallu", "dsb nsh", options(nostack)) };
+    unsafe { asm!("tlbi vmalle1", "dsb nsh", options(nostack)) };
     barrier::isb(barrier::SY);
 
-    SCTLR_EL1.set(SCTLR_BASE | SCTLR_M);
-    barrier::isb(barrier::SY);
-    SCTLR_EL1.set(SCTLR_BASE | SCTLR_M | SCTLR_C);
-    barrier::isb(barrier::SY);
-    SCTLR_EL1.set(SCTLR_BASE | SCTLR_M | SCTLR_C | SCTLR_I);
-    barrier::isb(barrier::SY);
-    SCTLR_EL1.set(SCTLR_BASE | SCTLR_M | SCTLR_C | SCTLR_I | SCTLR_WXN);
+    SCTLR_EL1.set(SCTLR_EL1.get() | SCTLR_WXN);
     barrier::isb(barrier::SY);
 }
 
