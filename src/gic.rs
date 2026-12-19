@@ -1,6 +1,5 @@
-use core::ptr::read_volatile;
 
-use aarch64_cpu::registers::{MPIDR_EL1, Read};
+use aarch64_cpu::registers::Read;
 use fdt::{Fdt, standard_nodes::MemoryRegion};
 
 use crate::{cpu, layout::PhysAddr, println, write_sys};

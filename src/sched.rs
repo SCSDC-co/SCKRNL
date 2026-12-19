@@ -5,7 +5,7 @@ use crate::cpu::{PerCpu, with_cpu};
 use crate::exceptions::TrapFrame;
 use crate::sync::{IrqGuard, IrqLock};
 use crate::thread::{FramePtr, Thread, ThreadState};
-use crate::{cpu, gic, print, println};
+use crate::{cpu, gic, println};
 
 pub mod special_threads;
 
