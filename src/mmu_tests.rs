@@ -11,6 +11,11 @@ fn ttbr1_memory_test() {
     let direct = &raw mut test;
     let high = (PhysAddr::from_virt(direct).0 + HIGH_BASE) as *mut u64;
 
+    println!(
+        "direct: {:#018x}, high: {:#018x}",
+        direct as u64, high as u64
+    );
+
     for i in 0..2048u64 {
         unsafe {
             direct.write_volatile(i);

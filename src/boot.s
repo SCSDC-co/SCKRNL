@@ -20,6 +20,12 @@
     eret
 .endm
 
+.section .rodata
+.balign 8
+.global secondary_entry_pa
+secondary_entry_pa:
+    .quad   secondary_entry
+
 // ---------------------------------------------------------------- header
 .section .text.boot
 .global _start

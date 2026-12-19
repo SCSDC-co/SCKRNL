@@ -1,5 +1,5 @@
 pub const HIGH_BASE: u64 = 0xFFFF_FF80_0000_0000;
-pub const PHYS_OFFSET: u64 = 0;
+pub const PHYS_OFFSET: u64 = HIGH_BASE;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct PhysAddr(pub u64);

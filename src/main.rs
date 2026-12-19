@@ -90,13 +90,17 @@ const NONE: Region = Region { base: 0, size: 0 };
 const HEAP_FRAMES: usize = 16384;
 
 unsafe extern "C" {
+    static __idmap_text_start: u8;
+    static __idmap_text_end: u8;
+    static __idmap_data_start: u8;
+    static __idmap_data_end: u8;
     static __image_start: u8;
     static __image_end: u8;
     static __text_start: u8;
     static __text_end: u8;
     static __rodata_start: u8;
     static __rodata_end: u8;
-    static secondary_entry: u8;
+    static secondary_entry_pa: u64;
 }
 
 static TIMER_INTID: AtomicU32 = AtomicU32::new(30);
@@ -433,7 +437,7 @@ pub extern "C" fn kmain(dtb_ptr: u64) -> ! {
         let result = smc(
             0xC4000003,
             cpu.mpidr.get(),
-            addr_of!(secondary_entry) as u64,
+            unsafe { secondary_entry_pa },
             cpu.stack_top
                 .get()
                 .unwrap_or_else(|| panic!("Missing stack for cpu {}", cpu.id.get())),

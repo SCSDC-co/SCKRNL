@@ -5,7 +5,8 @@ use core::{
 };
 
 use crate::{
-    __rodata_end, __rodata_start, __text_end, __text_start,
+    __idmap_data_end, __idmap_data_start, __idmap_text_end, __idmap_text_start, __rodata_end,
+    __rodata_start, __text_end, __text_start,
     layout::{HIGH_BASE, PhysAddr},
 };
 
@@ -248,17 +249,16 @@ unsafe fn table(pa: u64) -> &'static [u64; 512] {
 }
 
 pub fn attrs_for_page(pa: u64) -> u64 {
-    let (ts, te) = (
-        PhysAddr::from_virt(&raw const __text_start).0,
-        PhysAddr::from_virt(&raw const __text_end).0,
-    );
-    let (rs, re) = (
-        PhysAddr::from_virt(&raw const __rodata_start).0,
-        PhysAddr::from_virt(&raw const __rodata_end).0,
-    );
-    if pa >= ts && pa < te {
+    let range = |a: &u8, b: &u8| PhysAddr::from_virt(a).0..PhysAddr::from_virt(b).0;
+
+    let text = range(unsafe { &__text_start }, unsafe { &__text_end });
+    let rodata = range(unsafe { &__rodata_start }, unsafe { &__rodata_end });
+    let idmap_text = range(unsafe { &__idmap_text_start }, unsafe { &__idmap_text_end });
+    let idmap_data = range(unsafe { &__idmap_data_start }, unsafe { &__idmap_data_end });
+
+    if text.contains(&pa) || idmap_text.contains(&pa) {
         KTEXT
-    } else if pa >= rs && pa < re {
+    } else if rodata.contains(&pa) || idmap_data.contains(&pa) {
         KRODATA
     } else {
         KDATA
