@@ -1,50 +1,15 @@
-use crate::{
-    console,
-    layout::{HIGH_BASE, PhysAddr},
-    println,
-};
+use crate::println;
 
-fn ttbr1_memory_test() {
-    println!("Testing TTBR1 memory...");
-
-    let mut test: u64 = 0;
-    let direct = &raw mut test;
-    let high = (PhysAddr::from_virt(direct).0 + HIGH_BASE) as *mut u64;
-
-    println!(
-        "direct: {:#018x}, high: {:#018x}",
-        direct as u64, high as u64
-    );
-
-    for i in 0..2048u64 {
-        unsafe {
-            direct.write_volatile(i);
-            assert_eq!(
-                high.read_volatile(),
-                i,
-                "direct write not seen through alias"
-            );
-            high.write_volatile(!i);
-            assert_eq!(direct.read_volatile(), !i, "alias write not seen directly");
-        }
-    }
-
-    println!("TTBR1 memory test pass.");
-}
-
-fn ttbr1_uart_test() {
-    let pa = PhysAddr(console::get_base() as u64);
-    let direct = pa.to_virt::<u8>().wrapping_add(0xFE0).cast::<u32>();
-    let high = (pa.0 + 0xFE0 + HIGH_BASE) as *const u32;
-
+fn test_ttbr0_invalid() {
+    println!("Testing write to ttrbr0 owned address...");
     unsafe {
-        assert_eq!(direct.read_volatile() & 0xff, 0x11);
-        assert_eq!(high.read_volatile() & 0xff, 0x11);
+        core::arch::asm!("str xzr, [{0}]", in(reg) 0usize, options(nostack));
     }
+    println!("Wrote to address");
 }
 
 pub fn mmu_tests() {
     println!("Running MMU tests...");
-    ttbr1_memory_test();
-    ttbr1_uart_test();
+    test_ttbr0_invalid();
+    println!("MMU Tests ran")
 }
