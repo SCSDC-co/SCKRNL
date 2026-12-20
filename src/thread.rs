@@ -70,7 +70,7 @@ pub struct Thread {
     pub id: usize,
     pub status: ThreadState,
     pub saved_frame: Option<FramePtr>,
-    pub wake_in: Option<usize>,
+    pub wake_at: Option<usize>,
     pub wake_pending: bool,
     pub on_cpu: bool,
     stack: Option<Stack>,
@@ -95,7 +95,7 @@ impl Thread {
             status: ThreadState::Ready,
             saved_frame,
             stack: Some(stack),
-            wake_in: None,
+            wake_at: None,
             wake_pending: false,
             on_cpu: false,
         })
@@ -107,7 +107,7 @@ impl Thread {
             status: ThreadState::Running,
             saved_frame: None,
             stack: None,
-            wake_in: None,
+            wake_at: None,
             wake_pending: false,
             on_cpu: true,
         }
