@@ -370,9 +370,6 @@ pub unsafe fn init(root: u64) {
     }
     parange &= 0b1111;
 
-    // Written here only to build the values; read back so every core gets
-    // exactly what the boot core got.
-
     let ips = (parange & 0xf).min(5) << 32;
     MAIR_EL1.set(MAIR);
     TCR_EL1.set(TCR_BASE | ips);
