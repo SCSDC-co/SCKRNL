@@ -1,0 +1,42 @@
+name: Todo
+description: Create a task or feature
+
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What are you trying to achieve?
+      placeholder: Describe the desired outcome...
+    validations:
+      required: true
+
+  - type: textarea
+    id: design
+    attributes:
+      label: Design
+      description: How should this be implemented?
+      placeholder: Describe the proposed solution...
+    validations:
+      required: false
+
+  - type: textarea
+    id: tasks
+    attributes:
+      label: Tasks
+      description: Break the work down into actionable steps.
+      placeholder: |
+        - First task
+        - Second task
+        - Third task
+    validations:
+      required: false
+
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: Out of Scope
+      description: What should explicitly not be included?
+      placeholder: Describe what is excluded...
+    validations:
+      required: false
