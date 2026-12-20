@@ -102,34 +102,27 @@ impl Sched {
 
     pub fn tick(&mut self) -> bool {
         with_cpu(|cpu| {
-            if cpu.id.get() == 0 {
-                for id in 0..self.threads.len() {
-                    if self.threads[id].is_none() {
-                        continue;
+            for id in 0..self.threads.len() {
+                if self.threads[id].is_none() {
+                    continue;
+                }
+
+                let wake = {
+                    let thread = self.threads[id].as_mut().unwrap();
+
+                    let now = CNTPCT_EL0.get();
+                    if thread.status == ThreadState::Waiting
+                        && matches!(thread.wake_at, Some(t) if now as usize >= t)
+                    {
+                        thread.wake_at = None;
+                        Some(thread.id)
+                    } else {
+                        None
                     }
+                };
 
-                    let wake = {
-                        let thread = self.threads[id].as_mut().unwrap();
-
-                        if thread.status == ThreadState::Waiting
-                            && let Some(time) = thread.wake_in.take()
-                        {
-                            let time = time.saturating_sub(1);
-
-                            if time == 0 {
-                                Some(thread.id)
-                            } else {
-                                thread.wake_in = Some(time);
-                                None
-                            }
-                        } else {
-                            None
-                        }
-                    };
-
-                    if let Some(thread_id) = wake {
-                        self.make_ready(thread_id);
-                    }
+                if let Some(thread_id) = wake {
+                    self.make_ready(thread_id);
                 }
             }
 
@@ -255,7 +248,9 @@ impl Sched {
             .expect("Current thread is None");
 
         current.status = ThreadState::Waiting;
-        current.wake_in = Some(time);
+
+        let ticks = time.saturating_mul(CNTFRQ_EL0.get() as usize) / 1000;
+        current.wake_at = Some(CNTPCT_EL0.get() as usize + ticks);
 
         self.switch(frame)
     }
@@ -272,7 +267,7 @@ impl Sched {
             return frame;
         }
         cur.status = ThreadState::Waiting;
-        cur.wake_in = None;
+        cur.wake_at = None;
         self.switch(frame)
     }
 
@@ -283,7 +278,7 @@ impl Sched {
                 .as_mut()
                 .expect("Target thread could not be found");
 
-            match (t.status, t.wake_in) {
+            match (t.status, t.wake_at) {
                 (ThreadState::Waiting, None) => Some(t.id),
                 (ThreadState::Waiting, Some(_)) => None,
                 _ => {
@@ -301,7 +296,7 @@ impl Sched {
     fn wake_reaper(&mut self) {
         if let Some(t) = self.threads[self.reaper].as_ref()
             && t.status == ThreadState::Waiting
-            && t.wake_in.is_none()
+            && t.wake_at.is_none()
         {
             self.make_ready(t.id);
         }
