@@ -8,7 +8,7 @@ This project uses the following third-party dependencies.
 
 **Used by:**
 
-- lock_api 0.4.14
+- `lock_api` 0.4.14
 
 ### License text
 
@@ -45,7 +45,7 @@ DEALINGS IN THE SOFTWARE.
 
 **Used by:**
 
-- tock-registers 0.12.0
+- `tock-registers` 0.12.0
 
 ### License text
 
@@ -82,7 +82,7 @@ DEALINGS IN THE SOFTWARE.
 
 **Used by:**
 
-- scopeguard 1.2.0
+- `scopeguard` 1.2.0
 
 ### License text
 
@@ -119,7 +119,7 @@ DEALINGS IN THE SOFTWARE.
 
 **Used by:**
 
-- aarch64-cpu 12.0.0
+- `aarch64-cpu` 12.0.0
 
 ### License text
 
@@ -152,7 +152,7 @@ SOFTWARE.
 
 **Used by:**
 
-- spinning_top 0.3.1
+- `spinning_top` 0.3.1
 
 ### License text
 
@@ -185,7 +185,7 @@ SOFTWARE.
 
 **Used by:**
 
-- arm-targets 0.4.3
+- `arm-targets` 0.4.3
 
 ### License text
 
@@ -215,7 +215,7 @@ USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 **Used by:**
 
-- allocator-api2 0.4.0
+- `allocator-api2` 0.4.0
 
 ### License text
 
@@ -250,7 +250,7 @@ DEALINGS IN THE SOFTWARE.
 
 **Used by:**
 
-- talc 5.1.1
+- `talc` 5.1.1
 
 ### License text
 
@@ -283,7 +283,7 @@ SOFTWARE.
 
 **Used by:**
 
-- fdt 0.1.5
+- `fdt` 0.1.5
 
 ### License text
 
@@ -638,7 +638,7 @@ Mozilla Public License Version 2.0
 
 **Used by:**
 
-- SCKRNL 0.1.0
+- `SCKRNL` 0.1.0
 
 ### License text
 
