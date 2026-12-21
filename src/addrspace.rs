@@ -3,7 +3,7 @@ use core::{
     sync::atomic::{AtomicU16, Ordering},
 };
 
-use aarch64_cpu::registers::{TTBR0_EL1, Write};
+use aarch64_cpu::registers::{Read, TTBR0_EL1, Write};
 use alloc::{collections::BTreeMap, vec::Vec};
 
 use crate::{
@@ -77,7 +77,7 @@ impl AddressSpace {
                 .try_reserve(1)
                 .map_err(|_| MapError::OutOfMemory)?;
 
-            let frame = frame_allocator::alloc_frame().ok_or(MapError::OutOfMemory)?;
+            let frame = frame_allocator::alloc_zeroed_frame().ok_or(MapError::OutOfMemory)?;
             let pa = frame.addr();
             let next: *mut u64 = pa.to_virt();
 
@@ -90,7 +90,7 @@ impl AddressSpace {
     }
 
     pub fn new() -> Result<Self, MapError> {
-        let root = frame_allocator::alloc_frame().ok_or(MapError::OutOfMemory)?;
+        let root = frame_allocator::alloc_zeroed_frame().ok_or(MapError::OutOfMemory)?;
 
         let asid = match NEXT_ASID.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
             (n < 256).then_some(n + 1)
@@ -102,8 +102,6 @@ impl AddressSpace {
             }
         };
 
-        unsafe { core::ptr::write_bytes(root.addr().to_virt::<u64>(), 0, 512) };
-
         Ok(Self {
             root: Some(root),
             asid,
@@ -113,7 +111,7 @@ impl AddressSpace {
     }
 
     fn map_inner(&mut self, va: u64, pa: PhysAddr, perms: UserPerms) -> Result<(), MapError> {
-        if va > USER_VA_END {
+        if va >= USER_VA_END {
             return Err(MapError::InvalidVA);
         }
 
@@ -142,7 +140,7 @@ impl AddressSpace {
 
         unsafe {
             leaf.write(desc);
-            asm!("dsb ishst");
+            asm!("dsb ishst", options(nostack));
         };
 
         Ok(())
@@ -153,6 +151,7 @@ impl AddressSpace {
             Ok(_) => {
                 let old = self.pages.insert(va, frame);
                 debug_assert!(old.is_none());
+
                 Ok(())
             }
             Err(error) => Err(MapFailure { error, frame }),
@@ -160,6 +159,10 @@ impl AddressSpace {
     }
 
     pub fn unmap(&mut self, va: u64) -> Option<Frame> {
+        if va % PAGE != 0 {
+            return None;
+        }
+
         let leaf = self.leaf_slot(va)?;
         unsafe {
             if leaf.read() & VALID == 0 {
@@ -175,11 +178,7 @@ impl AddressSpace {
                 options(nostack),
             );
         }
-        Some(
-            self.pages
-                .remove(&va)
-                .expect("mapped page missing from pages"),
-        )
+        Some(self.pages.remove(&va).unwrap())
     }
 
     fn leaf_slot(&self, va: u64) -> Option<*mut u64> {
@@ -203,6 +202,8 @@ impl AddressSpace {
 
 impl Drop for AddressSpace {
     fn drop(&mut self) {
+        debug_assert_ne!(TTBR0_EL1.get(), self.ttbr0() & ADDR_MASK);
+
         let pages = core::mem::take(&mut self.pages);
         let tables = core::mem::take(&mut self.tables);
         let root = self.root.take();
