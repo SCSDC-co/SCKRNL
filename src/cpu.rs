@@ -21,6 +21,7 @@ pub struct PerCpu {
     pub need_resched: AtomicBool,
     pub ticks: AtomicU64,
     pub in_handler: AtomicBool,
+    pub expected_fault: Cell<Option<u64>>,
     pub redistributor: Cell<Option<usize>>,
     pub stack_top: Cell<Option<u64>>,
     pub online: AtomicBool,
@@ -43,6 +44,7 @@ impl PerCpu {
             need_resched: AtomicBool::new(false),
             ticks: AtomicU64::new(0),
             in_handler: AtomicBool::new(false),
+            expected_fault: Cell::new(None),
             redistributor: Cell::new(None),
             stack_top: Cell::new(None),
             online: AtomicBool::new(false),
@@ -186,4 +188,36 @@ fn read_be(cells: &[u8]) -> Option<u64> {
 pub fn with_cpu<R>(f: impl FnOnce(&PerCpu) -> R) -> R {
     let g = IrqGuard::new();
     f(this_cpu(&g))
+}
+
+pub fn try_this_cpu(_irqs_masked: &IrqGuard) -> Option<&'static PerCpu> {
+    let p = read_sys!("TPIDR_EL1") as *const PerCpu;
+    // null or misaligned: not installed (yet)
+    (!p.is_null() && (p as usize) % core::mem::align_of::<PerCpu>() == 0).then(|| unsafe { &*p })
+}
+
+pub fn try_with_cpu<R>(f: impl FnOnce(&PerCpu) -> R) -> Option<R> {
+    let g = IrqGuard::new();
+    match try_this_cpu(&g) {
+        Some(c) => Some(f(c)),
+        None => None,
+    }
+}
+
+#[cfg(feature = "mmu-tests")]
+pub fn expect_far_fault(far: u64) {
+    with_cpu(|c| c.expected_fault.set(Some(far)));
+}
+
+#[cfg(feature = "mmu-tests")]
+pub fn take_expected_fault(far: u64) -> bool {
+    let g = IrqGuard::new();
+    let Some(c) = try_this_cpu(&g) else {
+        return false;
+    };
+    let hit = c.expected_fault.get() == Some(far);
+    if hit {
+        c.expected_fault.set(None);
+    }
+    hit
 }

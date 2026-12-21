@@ -43,6 +43,7 @@ _start:
 .section .idmap.text, "ax"
 
 _real_start:
+    msr     tpidr_el1, xzr
     mov     x19, x0                     // DTB (physical)
     mrs     x20, CurrentEL
     lsr     x20, x20, #2
@@ -152,6 +153,7 @@ idmap_set_ttbr1:
 
 .global secondary_entry
 secondary_entry:
+    msr     tpidr_el1, xzr
     msr     daifset, #0xf
     mov     x19, x0                     // stack top, virtual: only used after the jump
     mrs     x20, CurrentEL

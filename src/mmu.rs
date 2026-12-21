@@ -423,6 +423,11 @@ pub unsafe fn activate() {
     barrier::isb(barrier::SY);
 }
 
+pub fn activate_empty_ttbr0() {
+    TTBR0_EL1.set(CFG.ttbr0.load(Ordering::Relaxed));
+    unsafe { asm!("isb", options(nostack)) };
+}
+
 pub fn is_active() -> bool {
     SCTLR_EL1.get() == (SCTLR_BASE | SCTLR_M | SCTLR_C | SCTLR_I | SCTLR_WXN)
 }

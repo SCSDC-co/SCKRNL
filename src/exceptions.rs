@@ -82,10 +82,11 @@ extern "C" fn handle_exception(frame: &mut TrapFrame, index: u64) -> *mut TrapFr
 
     #[cfg(feature = "mmu-tests")]
     {
+        use crate::cpu;
+
         let ec = (frame.esr >> 26) & 0x3f;
         let dfsc = frame.esr & 0x3f;
-        if ec == 0x25 && (dfsc & 0b111100) == 0b000100 && frame.far == 0 {
-            println!("\nTTBR0 address exception test, returning to kernel...\n");
+        if ec == 0x25 && (dfsc & 0b111100) == 0b000100 && cpu::take_expected_fault(frame.far) {
             frame.elr += 4;
             return frame as *mut TrapFrame;
         }
