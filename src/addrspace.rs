@@ -163,6 +163,10 @@ impl AddressSpace {
             return None;
         }
 
+        if !self.pages.contains_key(&va) {
+            return None; // never mapped: covers misaligned and out-of-range too
+        }
+
         let leaf = self.leaf_slot(va)?;
         unsafe {
             if leaf.read() & VALID == 0 {
@@ -202,7 +206,7 @@ impl AddressSpace {
 
 impl Drop for AddressSpace {
     fn drop(&mut self) {
-        debug_assert_ne!(TTBR0_EL1.get(), self.ttbr0() & ADDR_MASK);
+        debug_assert_ne!(TTBR0_EL1.get() & ADDR_MASK, self.ttbr0() & ADDR_MASK);
 
         let pages = core::mem::take(&mut self.pages);
         let tables = core::mem::take(&mut self.tables);
