@@ -7,14 +7,14 @@ use core::{
 use crate::{
     __idmap_data_end, __idmap_data_start, __idmap_text_end, __idmap_text_start, __rodata_end,
     __rodata_start, __text_end, __text_start,
-    layout::{HIGH_BASE, PhysAddr},
+    layout::{HIGH_BASE, PhysAddr, VA_BITS},
 };
 
-pub const BLOCK_2M: u64 = 2 << 20;
-pub const PAGE: u64 = 4096;
+pub(crate) const BLOCK_2M: u64 = 2 << 20;
+pub(crate) const PAGE: u64 = 4096;
 
-const ATTR_DEVICE: u64 = 0;
-const ATTR_NORMAL: u64 = 1;
+pub(crate) const ATTR_DEVICE: u64 = 0;
+pub(crate) const ATTR_NORMAL: u64 = 1;
 
 pub(crate) const SCTLR_BASE: u64 = 0x30d0_0800;
 const SCTLR_M: u64 = 1 << 0;
@@ -22,18 +22,20 @@ const SCTLR_C: u64 = 1 << 2;
 const SCTLR_I: u64 = 1 << 12;
 const SCTLR_WXN: u64 = 1 << 19;
 
-const VALID: u64 = 1 << 0;
-const TABLE: u64 = 0b11;
-const AF: u64 = 1 << 10;
-const SH_INNER: u64 = 0b11 << 8;
-const SH_OUTER: u64 = 0b10 << 8;
+pub(crate) const VALID: u64 = 1 << 0;
+pub(crate) const TABLE: u64 = 0b11;
+
+pub(crate) const AF: u64 = 1 << 10;
+pub(crate) const SH_INNER: u64 = 0b11 << 8;
+pub(crate) const SH_OUTER: u64 = 0b10 << 8;
+
 pub(crate) const PXN: u64 = 1 << 53;
-const UXN: u64 = 1 << 54;
+pub(crate) const UXN: u64 = 1 << 54;
 
 const NORMAL_RW: u64 = VALID | (ATTR_NORMAL << 2) | SH_INNER | AF | PXN | UXN;
 pub(crate) const DEVICE: u64 = VALID | (ATTR_DEVICE << 2) | SH_OUTER | AF | PXN | UXN;
 
-const PAGE_DESC: u64 = 0b11;
+pub(crate) const PAGE_DESC: u64 = 0b11;
 pub(crate) const AP_RO: u64 = 1 << 7;
 const NORMAL_PAGE: u64 = PAGE_DESC | (ATTR_NORMAL << 2) | SH_INNER | AF;
 
@@ -43,10 +45,18 @@ const KDATA: u64 = NORMAL_PAGE | PXN | UXN; // RW
 
 pub(crate) const EARLY_RAM: u64 = VALID | (ATTR_NORMAL << 2) | SH_INNER | AF;
 
-pub const MAIR: u64 = 0x0044_ff04;
-pub const TCR_BASE: u64 = 0xB519_3519;
+pub(crate) const MAIR: u64 = 0x0044_ff04;
+pub(crate) const TCR_BASE: u64 = 0xB519_3519;
 
 pub(crate) const ADDR_MASK: u64 = 0x0000_ffff_ffff_f000;
+
+pub(crate) const NG: u64 = 1 << 11;
+pub(crate) const AP_USER: u64 = 1 << 6;
+
+const _: () = {
+    assert!(TCR_BASE & 0x3f == (64 - VA_BITS) as u64);
+    assert!((TCR_BASE >> 16) & 0x3f == (64 - VA_BITS) as u64);
+};
 
 #[repr(C, align(64))]
 struct MmuCfg {

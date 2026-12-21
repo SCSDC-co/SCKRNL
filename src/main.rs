@@ -23,6 +23,7 @@ use alloc::vec;
 #[allow(unused_imports)]
 use alloc::vec::Vec;
 
+mod addrspace;
 mod console;
 mod cpu;
 mod exceptions;

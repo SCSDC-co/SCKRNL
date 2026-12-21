@@ -1,0 +1,235 @@
+use core::{
+    arch::asm,
+    sync::atomic::{AtomicU16, Ordering},
+};
+
+use aarch64_cpu::registers::{TTBR0_EL1, Write};
+use alloc::{collections::BTreeMap, vec::Vec};
+
+use crate::{
+    frame_allocator::{self, Frame},
+    layout::{PhysAddr, USER_VA_END},
+    mmu::{
+        ADDR_MASK, AF, AP_RO, AP_USER, ATTR_NORMAL, NG, PAGE, PAGE_DESC, PXN, SH_INNER, TABLE, UXN,
+        VALID,
+    },
+};
+
+static NEXT_ASID: AtomicU16 = AtomicU16::new(1);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum UserPerms {
+    R,
+    RW,
+    RX,
+    X,
+}
+
+impl UserPerms {
+    pub fn writable(self) -> bool {
+        matches!(self, UserPerms::RW)
+    }
+
+    pub fn executable(self) -> bool {
+        matches!(self, UserPerms::RX | UserPerms::X)
+    }
+}
+
+#[derive(Debug)]
+pub enum MapError {
+    OutOfMemory,
+    BlockInTheWay,
+    AlreadyMapped,
+    OutOfAsids,
+    BadAlignment,
+    InvalidVA,
+}
+
+pub struct MapFailure {
+    pub error: MapError,
+    pub frame: Frame,
+}
+
+pub struct AddressSpace {
+    root: Option<Frame>,
+    asid: u16,
+    tables: Vec<Frame>,
+    pages: BTreeMap<u64, Frame>,
+}
+
+impl AddressSpace {
+    // SAFETY
+    // table must point to a live 512-entry table owned by `self`.
+    unsafe fn next_table(&mut self, table: *mut u64, idx: usize) -> Result<*mut u64, MapError> {
+        debug_assert!(idx < 512);
+        unsafe {
+            let slot = table.add(idx);
+            let cur = slot.read();
+
+            if cur & VALID != 0 {
+                if cur & 0b10 == 0 {
+                    return Err(MapError::BlockInTheWay);
+                }
+                return Ok(PhysAddr(cur & ADDR_MASK).to_virt());
+            }
+
+            self.tables
+                .try_reserve(1)
+                .map_err(|_| MapError::OutOfMemory)?;
+
+            let frame = frame_allocator::alloc_frame().ok_or(MapError::OutOfMemory)?;
+            let pa = frame.addr();
+            let next: *mut u64 = pa.to_virt();
+
+            core::ptr::write_bytes(next, 0, 512);
+            slot.write(pa.0 | TABLE);
+            self.tables.push(frame);
+
+            Ok(next)
+        }
+    }
+
+    pub fn new() -> Result<Self, MapError> {
+        let root = frame_allocator::alloc_frame().ok_or(MapError::OutOfMemory)?;
+
+        let asid = match NEXT_ASID.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+            (n < 256).then_some(n + 1)
+        }) {
+            Ok(n) => n,
+            Err(_) => {
+                frame_allocator::free_frame(root);
+                return Err(MapError::OutOfAsids);
+            }
+        };
+
+        unsafe { core::ptr::write_bytes(root.addr().to_virt::<u64>(), 0, 512) };
+
+        Ok(Self {
+            root: Some(root),
+            asid,
+            tables: Vec::new(),
+            pages: BTreeMap::new(),
+        })
+    }
+
+    fn map_inner(&mut self, va: u64, pa: PhysAddr, perms: UserPerms) -> Result<(), MapError> {
+        if va > USER_VA_END {
+            return Err(MapError::InvalidVA);
+        }
+
+        if va & (PAGE - 1) != 0 {
+            return Err(MapError::BadAlignment);
+        }
+
+        let i1 = ((va >> 30) & 0x1ff) as usize;
+        let i2 = ((va >> 21) & 0x1ff) as usize;
+        let i3 = ((va >> 12) & 0x1ff) as usize;
+
+        let root_ptr = self.root.as_ref().unwrap().addr().to_virt::<u64>();
+
+        let l2 = unsafe { self.next_table(root_ptr, i1)? };
+        let l3 = unsafe { self.next_table(l2, i2)? };
+
+        let leaf = unsafe { l3.add(i3) };
+
+        unsafe {
+            if leaf.read() & VALID != 0 {
+                return Err(MapError::AlreadyMapped);
+            }
+        }
+
+        let desc = user_leaf(pa, perms);
+
+        unsafe {
+            leaf.write(desc);
+            asm!("dsb ishst");
+        };
+
+        Ok(())
+    }
+
+    pub fn map(&mut self, va: u64, frame: Frame, perms: UserPerms) -> Result<(), MapFailure> {
+        match self.map_inner(va, frame.addr(), perms) {
+            Ok(_) => {
+                let old = self.pages.insert(va, frame);
+                debug_assert!(old.is_none());
+                Ok(())
+            }
+            Err(error) => Err(MapFailure { error, frame }),
+        }
+    }
+
+    pub fn unmap(&mut self, va: u64) -> Option<Frame> {
+        let leaf = self.leaf_slot(va)?;
+        unsafe {
+            if leaf.read() & VALID == 0 {
+                return None;
+            }
+            leaf.write(0);
+            core::arch::asm!(
+                "dsb ishst",
+                "tlbi vale1is, {x}",
+                "dsb ish",
+                "isb",
+                x = in(reg) ((self.asid as u64) << 48) | (va >> 12),
+                options(nostack),
+            );
+        }
+        Some(
+            self.pages
+                .remove(&va)
+                .expect("mapped page missing from pages"),
+        )
+    }
+
+    fn leaf_slot(&self, va: u64) -> Option<*mut u64> {
+        let root: *mut u64 = self.root.as_ref().unwrap().addr().to_virt();
+        unsafe {
+            let l2 = follow(root, ((va >> 30) & 0x1ff) as usize)?;
+            let l3 = follow(l2, ((va >> 21) & 0x1ff) as usize)?;
+            Some(l3.add(((va >> 12) & 0x1ff) as usize))
+        }
+    }
+
+    pub fn ttbr0(&self) -> u64 {
+        self.root.as_ref().unwrap().addr().0 | ((self.asid as u64) << 48)
+    }
+
+    pub fn activate(&self) {
+        TTBR0_EL1.set(self.ttbr0());
+        unsafe { asm!("isb", options(nostack)) }
+    }
+}
+
+impl Drop for AddressSpace {
+    fn drop(&mut self) {
+        let pages = core::mem::take(&mut self.pages);
+        let tables = core::mem::take(&mut self.tables);
+        let root = self.root.take();
+
+        for (_, frame) in pages {
+            frame_allocator::zero_and_free(frame);
+        }
+
+        for frame in tables {
+            frame_allocator::zero_and_free(frame);
+        }
+
+        frame_allocator::free_frame(root.unwrap());
+    }
+}
+
+fn user_leaf(pa: PhysAddr, p: UserPerms) -> u64 {
+    let base = PAGE_DESC | (ATTR_NORMAL << 2) | SH_INNER | AF | NG | AP_USER | pa.0;
+    match p {
+        UserPerms::R => base | AP_RO | PXN | UXN,
+        UserPerms::RW => base | PXN | UXN,
+        UserPerms::RX => base | AP_RO | PXN,
+        UserPerms::X => (base & !AP_USER) | AP_RO | PXN,
+    }
+}
+
+unsafe fn follow(table: *mut u64, idx: usize) -> Option<*mut u64> {
+    let cur = unsafe { table.add(idx).read() };
+    (cur & VALID != 0 && cur & 0b10 != 0).then(|| PhysAddr(cur & ADDR_MASK).to_virt())
+}
