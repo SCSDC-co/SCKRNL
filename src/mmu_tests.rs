@@ -4,7 +4,7 @@ use aarch64_cpu::registers::{Read, TTBR0_EL1, Write};
 
 use crate::{
     addrspace::{AddressSpace, MapError, UserPerms},
-    cpu::{self, with_cpu},
+    cpu::{self, FaultKind, with_cpu},
     frame_allocator::{self, Frame},
     layout::USER_VA_END,
     mmu::{self, AF, AP_RO, AP_USER, ATTR_NORMAL, NG, PAGE, PAGE_DESC, PXN, SH_INNER, UXN, VALID},
@@ -35,8 +35,8 @@ unsafe fn probe_write(va: u64, val: u64) {
     unsafe { asm!("str {0}, [{1}]", in(reg) val, in(reg) va, options(nostack)) };
 }
 
-fn assert_faults(va: u64, f: impl FnOnce()) {
-    cpu::expect_far_fault(va);
+fn assert_faults(kind: FaultKind, va: u64, f: impl FnOnce()) {
+    cpu::expect_far_fault(kind, va);
     f();
     assert!(
         with_cpu(|c| c.expected_fault.get().is_none()),
@@ -120,7 +120,7 @@ fn asid_violation_test() {
 
     mmu::activate_empty_ttbr0();
 
-    assert_faults(va_map, || unsafe {
+    assert_faults(FaultKind::Translation, va_map, || unsafe {
         probe_read(va_map);
     });
 
@@ -182,7 +182,7 @@ fn unmap_test() {
         )
     };
 
-    assert_faults(va_b, || unsafe {
+    assert_faults(FaultKind::Translation, va_b, || unsafe {
         probe_read(va_b);
     });
 
@@ -269,7 +269,7 @@ fn invalid_map_test() {
     println!("Invalid map test pass");
 }
 
-fn permission_tests() {
+fn permission_check_tests() {
     println!("Running map permission tests...");
     let always = VALID | PAGE_DESC | AF | NG | PXN | (ATTR_NORMAL << 2) | SH_INNER;
 
@@ -304,6 +304,69 @@ fn permission_tests() {
     println!("Map permission tests pass")
 }
 
+fn permission_tests() {
+    println!("Running permission tests...");
+
+    let mark = u64::MAX;
+    let va: u64 = 0x1000;
+
+    let mut frame = Some(marked_frame(mark));
+    let mut addrs = AddressSpace::new().expect("Could not create address space");
+
+    addrs.activate();
+
+    for perms in UserPerms::ALL {
+        let f = frame.take().unwrap();
+
+        addrs
+            .map(va, f, perms)
+            .unwrap_or_else(|err| panic!("Could not map frame to VA 0. Error: {:#?}", err.error));
+
+        unsafe {
+            assert_eq!(probe_read(va), mark);
+        }
+
+        if perms.writable() {
+            unsafe {
+                probe_write(va, 0);
+                assert_eq!(probe_read(va), 0);
+
+                probe_write(va, mark);
+            }
+        } else {
+            assert_faults(FaultKind::Permission, va, || unsafe {
+                probe_write(va, 0);
+            });
+        }
+
+        frame = Some(addrs.unmap(va).unwrap());
+    }
+
+    frame_allocator::free_frame(frame.unwrap());
+    mmu::activate_empty_ttbr0();
+    println!("Permission tests pass")
+}
+
+fn drop_test() {
+    println!("Running drop test");
+    let before = frame_allocator::free_frames();
+
+    let mut addrs = AddressSpace::new().expect("Could not create address space");
+
+    for va in [0x1000u64, 0x200000u64, 0x40000000u64] {
+        let frame = marked_frame(va);
+        addrs
+            .map(va, frame, UserPerms::R)
+            .unwrap_or_else(|err| panic!("Could not map frame to va. Error: {:#?}", err.error));
+    }
+
+    assert_ne!(before, frame_allocator::free_frames());
+
+    drop(addrs);
+    assert_eq!(before, frame_allocator::free_frames());
+    println!("Drop test pass");
+}
+
 pub fn mmu_tests() {
     println!("Running MMU tests...");
     with_cpu(|cpu| {
@@ -312,7 +375,9 @@ pub fn mmu_tests() {
             unmap_test();
             invalid_unmap_test();
             invalid_map_test();
+            permission_check_tests();
             permission_tests();
+            drop_test();
         }
     });
     println!("MMU Tests ran");
