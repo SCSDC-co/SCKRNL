@@ -1,24 +1,13 @@
 use core::arch::asm;
 
-use aarch64_cpu::registers::{Read, TTBR0_EL1, Write};
-
 use crate::{
     addrspace::{AddressSpace, MapError, UserPerms},
     cpu::{self, FaultKind, with_cpu},
     frame_allocator::{self, Frame},
     layout::USER_VA_END,
     mmu::{self, AF, AP_RO, AP_USER, ATTR_NORMAL, NG, PAGE, PAGE_DESC, PXN, SH_INNER, UXN, VALID},
-    println, semihost_exit,
-    sync::IrqGuard,
+    println,
 };
-
-fn with_clean_ttbr0(f: impl FnOnce()) {
-    let _g = IrqGuard::new();
-    let saved = TTBR0_EL1.get();
-    f();
-    TTBR0_EL1.set(saved);
-    unsafe { asm!("isb", options(nostack)) };
-}
 
 fn marked_frame(marker: u64) -> Frame {
     let f = frame_allocator::alloc_zeroed_frame().unwrap();
@@ -216,6 +205,11 @@ fn invalid_unmap_test() {
         Some(_) => panic!("unmap returned with va as 0x1000"),
     };
 
+    match addrs.unmap(8) {
+        None => {}
+        Some(_) => panic!("unmap returned with va as 8"),
+    };
+
     match addrs.unmap(0) {
         Some(f) => frame_allocator::free_frame(f),
         None => panic!("unmap returned None for mapped address 0"),
@@ -367,8 +361,15 @@ fn drop_test() {
     println!("Drop test pass");
 }
 
+fn ttbr0_empty_test() {
+    assert_faults(FaultKind::Translation, 0, || unsafe {
+        probe_read(0);
+    });
+}
+
 pub fn mmu_tests() {
     println!("Running MMU tests...");
+    ttbr0_empty_test();
     with_cpu(|cpu| {
         if cpu.id.get() == 0 {
             asid_violation_test();
@@ -380,5 +381,5 @@ pub fn mmu_tests() {
             drop_test();
         }
     });
-    println!("MMU Tests ran");
+    println!("MMU Tests pass");
 }
