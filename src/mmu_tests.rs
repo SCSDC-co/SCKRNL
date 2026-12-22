@@ -7,7 +7,7 @@ use crate::{
     cpu::{self, with_cpu},
     frame_allocator::{self, Frame},
     layout::USER_VA_END,
-    mmu::{self, PAGE},
+    mmu::{self, AF, AP_RO, AP_USER, ATTR_NORMAL, NG, PAGE, PAGE_DESC, PXN, SH_INNER, UXN, VALID},
     println, semihost_exit,
     sync::IrqGuard,
 };
@@ -54,7 +54,7 @@ fn assert_map_fail(va: u64, expected_error: MapError, addrs: &mut AddressSpace) 
                 frame_allocator::free_frame(e.frame);
             } else {
                 panic!(
-                    "Map fail for USER_VA_END with unexpected error {:#?}",
+                    "Map fail for {va:#018x} with unexpected error {:#?}",
                     e.error
                 )
             }
@@ -269,6 +269,41 @@ fn invalid_map_test() {
     println!("Invalid map test pass");
 }
 
+fn permission_tests() {
+    println!("Running map permission tests...");
+    let always = VALID | PAGE_DESC | AF | NG | PXN | (ATTR_NORMAL << 2) | SH_INNER;
+
+    let mut frame = Some(marked_frame(u64::MAX));
+    let mut addrs = AddressSpace::new().expect("Could not create address space");
+
+    for perms in UserPerms::ALL {
+        let f = frame.take().unwrap();
+
+        let pa = f.addr();
+        addrs
+            .map(0, f, perms)
+            .unwrap_or_else(|err| panic!("Could not map frame to VA 0. Error: {:#?}", err.error));
+
+        let expected = always
+            | if perms.readable() { AP_USER } else { 0 }
+            | if !perms.writable() { AP_RO } else { 0 }
+            | if !perms.executable() { UXN } else { 0 }
+            | pa.0;
+
+        let leaf_desc = addrs
+            .leaf_desc(0)
+            .expect("Could not get leaf permissions for valid leaf");
+
+        assert_eq!(leaf_desc, expected);
+
+        frame = Some(addrs.unmap(0).unwrap());
+    }
+
+    frame_allocator::free_frame(frame.take().unwrap());
+    mmu::activate_empty_ttbr0();
+    println!("Map permission tests pass")
+}
+
 pub fn mmu_tests() {
     println!("Running MMU tests...");
     with_cpu(|cpu| {
@@ -277,6 +312,7 @@ pub fn mmu_tests() {
             unmap_test();
             invalid_unmap_test();
             invalid_map_test();
+            permission_tests();
         }
     });
     println!("MMU Tests ran");

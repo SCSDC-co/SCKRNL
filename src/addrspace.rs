@@ -33,9 +33,15 @@ impl UserPerms {
     pub fn executable(self) -> bool {
         matches!(self, UserPerms::RX | UserPerms::X)
     }
+
+    pub fn readable(self) -> bool {
+        matches!(self, UserPerms::R | UserPerms::RW | UserPerms::RX)
+    }
+
+    pub const ALL: [Self; 4] = [Self::R, Self::RW, Self::RX, Self::X];
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MapError {
     OutOfMemory,
     BlockInTheWay,
@@ -192,6 +198,11 @@ impl AddressSpace {
             let l3 = follow(l2, ((va >> 21) & 0x1ff) as usize)?;
             Some(l3.add(((va >> 12) & 0x1ff) as usize))
         }
+    }
+
+    #[cfg(feature = "mmu-tests")]
+    pub fn leaf_desc(&self, va: u64) -> Option<u64> {
+        self.leaf_slot(va).map(|p| unsafe { p.read() })
     }
 
     pub fn ttbr0(&self) -> u64 {
