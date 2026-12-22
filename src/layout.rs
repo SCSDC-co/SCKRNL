@@ -1,4 +1,8 @@
-pub const HIGH_BASE: u64 = 0xFFFF_FF80_0000_0000;
+pub const VA_BITS: u32 = 39;
+
+pub const USER_VA_END: u64 = 1 << VA_BITS;
+pub const HIGH_BASE: u64 = 0u64.wrapping_sub(1 << VA_BITS);
+
 pub const PHYS_OFFSET: u64 = HIGH_BASE;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]

@@ -240,3 +240,16 @@ pub fn free_frames() -> u64 {
 pub fn meta_pages() -> usize {
     with_frames(|a| a.meta_pages())
 }
+
+pub fn zero_and_free(f: Frame) {
+    with_frames(|a| {
+        a.zero_frame(&f).expect("Frame must be allocated");
+        a.free_frame(f);
+    })
+}
+
+pub fn alloc_zeroed_frame() -> Option<Frame> {
+    let f = alloc_frame()?;
+    unsafe { core::ptr::write_bytes(f.addr().to_virt::<u8>(), 0, PAGE as usize) };
+    Some(f)
+}

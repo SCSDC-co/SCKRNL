@@ -23,6 +23,7 @@ use alloc::vec;
 #[allow(unused_imports)]
 use alloc::vec::Vec;
 
+mod addrspace;
 mod console;
 mod cpu;
 mod exceptions;
@@ -316,9 +317,6 @@ fn init_cpu(is_secondary: bool) {
         }
     }
 
-    #[cfg(feature = "mmu-tests")]
-    mmu_tests::mmu_tests();
-
     if is_secondary {
         let mpidr = MPIDR_EL1.get() & cpu::MPIDR_AFFINITY_MASK;
         if let Some(cpu) = cpu::cpus().iter().find(|cpu| cpu.mpidr.get() == mpidr) {
@@ -327,6 +325,9 @@ fn init_cpu(is_secondary: bool) {
             panic!("Could not find corresponding struct for cpu with MPIDR: {mpidr:#x}")
         }
     }
+
+    #[cfg(feature = "mmu-tests")]
+    mmu_tests::mmu_tests();
 
     with_cpu(|cpu| {
         unsafe {

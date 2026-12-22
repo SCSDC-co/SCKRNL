@@ -47,8 +47,16 @@ static IN_HANDLER: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn handle_exception(frame: &mut TrapFrame, index: u64) -> *mut TrapFrame {
     let mut failed_syscall = false;
-    let syscall_id = frame.esr & 0xFFFF;
     let ec = (frame.esr >> 26) & 0x3F;
+    let syscall_id = {
+        let immediate = frame.esr & 0xFFFF;
+
+        if immediate != 0xFFFF {
+            immediate
+        } else {
+            frame.x[8]
+        }
+    };
 
     if index == 5 {
         return crate::irq::handle(frame);
@@ -57,9 +65,9 @@ extern "C" fn handle_exception(frame: &mut TrapFrame, index: u64) -> *mut TrapFr
     if (ec == 0x11 || ec == 0x15) && index == 4 {
         if let Some(ret) = syscalls::handle_syscall(syscall_id, frame) {
             return ret;
-        } else {
-            failed_syscall = true;
         }
+
+        failed_syscall = true;
     }
 
     let source = index / 4;
@@ -74,10 +82,15 @@ extern "C" fn handle_exception(frame: &mut TrapFrame, index: u64) -> *mut TrapFr
 
     #[cfg(feature = "mmu-tests")]
     {
+        use crate::cpu::{self, FaultKind};
+
         let ec = (frame.esr >> 26) & 0x3f;
         let dfsc = frame.esr & 0x3f;
-        if ec == 0x25 && (dfsc & 0b111100) == 0b000100 && frame.far == 0 {
-            println!("\nTTBR0 address exception test, returning to kernel...\n");
+        if ec == 0x25
+            && let Some(kind) = FaultKind::from_dfsc(dfsc)
+            && cpu::take_expected_fault(kind, frame.far)
+        {
+            println!("Planned Excpetion.\nESR: {:#018x}", frame.esr);
             frame.elr += 4;
             return frame as *mut TrapFrame;
         }
