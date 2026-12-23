@@ -1,12 +1,10 @@
-use core::{
-    arch::asm,
-    sync::atomic::{AtomicU16, Ordering},
-};
+use core::arch::asm;
 
 use aarch64_cpu::registers::{Read, TTBR0_EL1, Write};
 use alloc::{collections::BTreeMap, vec::Vec};
 
 use crate::{
+    asid_allocator,
     frame_allocator::{self, Frame},
     layout::{PhysAddr, USER_VA_END},
     mmu::{
@@ -14,8 +12,6 @@ use crate::{
         VALID,
     },
 };
-
-static NEXT_ASID: AtomicU16 = AtomicU16::new(1);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum UserPerms {
@@ -56,6 +52,7 @@ pub struct MapFailure {
     pub frame: Frame,
 }
 
+#[derive(Debug)]
 pub struct AddressSpace {
     root: Option<Frame>,
     asid: u16,
@@ -98,11 +95,9 @@ impl AddressSpace {
     pub fn new() -> Result<Self, MapError> {
         let root = frame_allocator::alloc_zeroed_frame().ok_or(MapError::OutOfMemory)?;
 
-        let asid = match NEXT_ASID.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-            (n < 256).then_some(n + 1)
-        }) {
-            Ok(n) => n,
-            Err(_) => {
+        let asid = match asid_allocator::alloc_asid() {
+            Some(n) => n,
+            None => {
                 frame_allocator::free_frame(root);
                 return Err(MapError::OutOfAsids);
             }
@@ -232,6 +227,8 @@ impl Drop for AddressSpace {
         }
 
         frame_allocator::free_frame(root.unwrap());
+
+        asid_allocator::free_asid(self.asid);
     }
 }
 
