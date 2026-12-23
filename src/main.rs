@@ -87,6 +87,8 @@ global_asm!(
     EARLY_RAM = const mmu::EARLY_RAM,
 );
 
+global_asm!(include_str!("user_program.s"));
+
 const NONE: Region = Region { base: 0, size: 0 };
 
 const HEAP_FRAMES: usize = 16384;
