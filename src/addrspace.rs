@@ -47,6 +47,23 @@ pub enum MapError {
     InvalidVA,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyError {
+    OutOfRange,
+    NotMapped,
+    AccessDenied,
+}
+
+impl CopyError {
+    pub const fn code(self) -> u64 {
+        match self {
+            CopyError::OutOfRange => u64::MAX,
+            CopyError::NotMapped => u64::MAX - 1,
+            CopyError::AccessDenied => u64::MAX - 2,
+        }
+    }
+}
+
 pub struct MapFailure {
     pub error: MapError,
     pub frame: Frame,
@@ -184,6 +201,45 @@ impl AddressSpace {
             );
         }
         Some(self.pages.remove(&va).unwrap())
+    }
+
+    fn translate(&self, va: u64) -> Result<(*const u8, usize), CopyError> {
+        if va >= USER_VA_END {
+            return Err(CopyError::OutOfRange);
+        }
+        let base = va & !(PAGE - 1);
+        let off = (va & (PAGE - 1)) as usize;
+
+        let frame = self.pages.get(&base).ok_or(CopyError::NotMapped)?;
+        let desc = unsafe { self.leaf_slot(base).ok_or(CopyError::NotMapped)?.read() };
+        if desc & VALID == 0 {
+            return Err(CopyError::NotMapped);
+        }
+        if desc & AP_USER == 0 {
+            return Err(CopyError::AccessDenied); // mapped, but not readable at EL0 (X-only)
+        }
+
+        let ptr = unsafe { frame.addr().to_virt::<u8>().add(off) };
+        Ok((ptr as *const u8, PAGE as usize - off))
+    }
+
+    pub fn read_bytes(&self, va: u64, out: &mut [u8]) -> Result<(), CopyError> {
+        // the whole range must fit in user space (this also catches wrap-around)
+        let end = va
+            .checked_add(out.len() as u64)
+            .ok_or(CopyError::OutOfRange)?;
+        if end > USER_VA_END {
+            return Err(CopyError::OutOfRange);
+        }
+
+        let mut done = 0;
+        while done < out.len() {
+            let (src, left) = self.translate(va + done as u64)?;
+            let n = left.min(out.len() - done);
+            unsafe { core::ptr::copy_nonoverlapping(src, out[done..].as_mut_ptr(), n) };
+            done += n;
+        }
+        Ok(())
     }
 
     fn leaf_slot(&self, va: u64) -> Option<*mut u64> {

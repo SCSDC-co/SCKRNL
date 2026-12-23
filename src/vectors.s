@@ -55,10 +55,12 @@
     mrs     x3, spsr_el\el
     mrs     x4, esr_el\el
     mrs     x5, far_el\el
+    mrs     x6, sp_el0
     str x2, [sp, #248]
     str x3, [sp, #256]
     str x4, [sp, #264]
     str x5, [sp, #272]
+    str x6, [sp, #280]
 
     mov     x1, x0
     mov     x0, sp
@@ -70,9 +72,11 @@
     bl      {finish_switch}
 1:  ldr x2, [sp, #248]
     ldr x3, [sp, #256]
+    ldr     x4, [sp, #280]
 
     msr elr_el\el, x2
     msr spsr_el\el, x3
+    msr     sp_el0, x4
 
     ldp x0, x1, [sp]
     ldp x2,  x3,  [sp, #16]

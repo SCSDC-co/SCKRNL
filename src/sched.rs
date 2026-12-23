@@ -1,11 +1,12 @@
 use aarch64_cpu::asm::barrier;
 use aarch64_cpu::registers::*;
 
+use crate::addrspace::AddressSpace;
 use crate::cpu::{PerCpu, with_cpu};
 use crate::exceptions::TrapFrame;
 use crate::sync::{IrqGuard, IrqLock};
 use crate::thread::{FramePtr, Thread, ThreadState};
-use crate::{cpu, gic, println};
+use crate::{cpu, gic, mmu, println};
 
 pub mod special_threads;
 
@@ -205,6 +206,12 @@ impl Sched {
     }
 
     pub fn finish_switch(&mut self, cpu: &PerCpu) {
+        let cur = cpu.current.get().unwrap();
+        match self.threads[cur].as_ref().unwrap().space.as_ref() {
+            Some(space) => space.activate(),
+            None => mmu::activate_empty_ttbr0(),
+        }
+
         let Some(prev) = cpu.prev.take() else { return };
         let idle = cpu.idle.get().unwrap();
         let t = self.threads[prev].as_mut().expect("prev thread vanished");
@@ -429,4 +436,18 @@ pub(crate) fn init_idle() {
 
 pub(crate) extern "C" fn finish_switch() {
     with_cpu(|cpu| SCHED.with(|s| s.finish_switch(cpu)))
+}
+
+pub(crate) fn with_current_space<R>(f: impl FnOnce(&mut AddressSpace) -> R) -> Option<R> {
+    with_cpu(|cpu| -> Option<R> {
+        SCHED.with(|s| -> Option<R> {
+            let space = s.threads[cpu.current.get().unwrap()]
+                .as_mut()
+                .unwrap()
+                .space
+                .as_mut()?;
+
+            Some(f(space))
+        })
+    })
 }

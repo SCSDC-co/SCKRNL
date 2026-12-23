@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 
-use crate::cpu::with_cpu;
+use crate::cpu::{try_with_cpu, with_cpu};
 use crate::irq::SGI_PANIC;
 use crate::layout::PhysAddr;
 use crate::mmu::PAGE;
@@ -24,6 +24,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 mod addrspace;
+mod asid_allocator;
 mod console;
 mod cpu;
 mod exceptions;
@@ -597,9 +598,9 @@ fn panic(info: &PanicInfo) -> ! {
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .is_ok()
     {
-        let cpu_id = with_cpu(|cpu| cpu.id.get());
+        let mpidr = MPIDR_EL1.get() & cpu::MPIDR_AFFINITY_MASK;
         for cpu in cpu::cpus() {
-            if cpu.id.get() != cpu_id {
+            if cpu.mpidr.get() != mpidr {
                 gic::send_sgi(cpu.mpidr.get(), SGI_PANIC as u64);
             }
         }

@@ -1,6 +1,7 @@
 use core::{arch::asm, ptr::NonNull};
 
 use crate::{
+    addrspace::AddressSpace,
     exceptions::TrapFrame,
     frame_allocator::{self, Frame},
     mmu::PAGE,
@@ -73,6 +74,7 @@ pub struct Thread {
     pub wake_at: Option<usize>,
     pub wake_pending: bool,
     pub on_cpu: bool,
+    pub space: Option<AddressSpace>,
     stack: Option<Stack>,
 }
 
@@ -98,6 +100,7 @@ impl Thread {
             wake_at: None,
             wake_pending: false,
             on_cpu: false,
+            space: None,
         })
     }
 
@@ -110,6 +113,7 @@ impl Thread {
             wake_at: None,
             wake_pending: false,
             on_cpu: true,
+            space: None,
         }
     }
 
