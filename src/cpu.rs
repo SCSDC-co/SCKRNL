@@ -11,6 +11,7 @@ use crate::{read_sys, write_sys};
 pub const MPIDR_AFFINITY_MASK: u64 = 0xff_00ff_ffff;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[allow(dead_code)]
 pub enum FaultKind {
     Translation,
     Permission,
@@ -27,6 +28,7 @@ impl FaultKind {
 }
 
 #[repr(align(64))]
+#[allow(dead_code)]
 pub struct PerCpu {
     pub id: Cell<usize>,
     pub mpidr: Cell<u64>,

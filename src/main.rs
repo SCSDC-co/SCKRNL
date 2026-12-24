@@ -1,8 +1,8 @@
 #![no_std]
 #![no_main]
 
-use crate::addrspace::{AddressSpace, MapError, MapFailure, UserPerms};
-use crate::cpu::{try_with_cpu, with_cpu};
+use crate::addrspace::{AddressSpace, MapError, UserPerms};
+use crate::cpu::with_cpu;
 use crate::irq::SGI_PANIC;
 use crate::layout::{PhysAddr, USER_VA_END};
 use crate::mmu::PAGE;
