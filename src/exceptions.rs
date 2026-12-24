@@ -2,6 +2,8 @@ use core::arch::global_asm;
 use core::mem::{offset_of, size_of};
 use core::sync::atomic::{AtomicBool, Ordering};
 
+use crate::cpu::with_cpu;
+use crate::sched;
 use crate::{println, sched::finish_switch, semihost_exit, syscalls};
 
 global_asm!(include_str!("vectors.s"), handler = sym handle_exception, finish_switch = sym finish_switch);
@@ -14,7 +16,7 @@ pub struct TrapFrame {
     pub spsr: u64,
     pub esr: u64,
     pub far: u64,
-    _pad: u64, // keeps the size a multiple of 16
+    pub el0_sp: u64,
 }
 
 impl TrapFrame {
@@ -30,7 +32,21 @@ impl TrapFrame {
             spsr: 5,
             esr: 0,
             far: 0,
-            _pad: 0,
+            el0_sp: 0,
+        }
+    }
+
+    pub fn new_user(entry: u64, el0_sp: u64, arg: u64) -> TrapFrame {
+        let mut regs = [0u64; 31];
+        regs[0] = arg;
+
+        TrapFrame {
+            x: regs,
+            elr: entry,
+            spsr: 0,
+            esr: 0,
+            far: 0,
+            el0_sp,
         }
     }
 }
@@ -58,16 +74,33 @@ extern "C" fn handle_exception(frame: &mut TrapFrame, index: u64) -> *mut TrapFr
         }
     };
 
-    if index == 5 {
+    let from_user = frame.spsr & 0xf == 0;
+
+    if index == 5 || index == 9 {
         return crate::irq::handle(frame);
     }
 
-    if (ec == 0x11 || ec == 0x15) && index == 4 {
-        if let Some(ret) = syscalls::handle_syscall(syscall_id, frame) {
+    if (ec == 0x11 || ec == 0x15) && (index == 4 || index == 8) {
+        if let Some(ret) = syscalls::handle_syscall(syscall_id, !from_user, frame) {
             return ret;
         }
 
         failed_syscall = true;
+    }
+
+    if from_user && index == 8 && ec != 0x15 {
+        let tid = with_cpu(|c| c.current.get());
+        println!(
+            "[user fault] thread {:?}: esr={:#x} far={:#x} elr={:#x}",
+            tid.unwrap(),
+            frame.esr,
+            frame.far,
+            frame.elr
+        );
+        if failed_syscall {
+            println!("[user fault] unknown/unauthorized syscall id: {syscall_id}");
+        }
+        return sched::exit_switch_on_trap(frame);
     }
 
     let source = index / 4;

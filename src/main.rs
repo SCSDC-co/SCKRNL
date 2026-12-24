@@ -1,9 +1,10 @@
 #![no_std]
 #![no_main]
 
+use crate::addrspace::{AddressSpace, MapError, UserPerms};
 use crate::cpu::with_cpu;
 use crate::irq::SGI_PANIC;
-use crate::layout::PhysAddr;
+use crate::layout::{PhysAddr, USER_VA_END};
 use crate::mmu::PAGE;
 use crate::sched::special_threads::idle;
 use crate::sync::RawIrqSpinlock;
@@ -24,6 +25,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 mod addrspace;
+mod asid_allocator;
 mod console;
 mod cpu;
 mod exceptions;
@@ -86,7 +88,11 @@ global_asm!(
     EARLY_RAM = const mmu::EARLY_RAM,
 );
 
+global_asm!(include_str!("user_program.s"));
+
 const NONE: Region = Region { base: 0, size: 0 };
+
+const USER_TEXT: u64 = 0x40000;
 
 const HEAP_FRAMES: usize = 16384;
 
@@ -101,6 +107,10 @@ unsafe extern "C" {
     static __text_end: u8;
     static __rodata_start: u8;
     static __rodata_end: u8;
+    static __user_text_start: u8;
+    static __user_text_end: u8;
+    static __user_rodata_start: u8;
+    static __user_rodata_end: u8;
     static secondary_entry_pa: u64;
 }
 
@@ -356,6 +366,51 @@ fn init_cpu(is_secondary: bool) {
     });
 }
 
+fn load_to_space(
+    start_addr: u64,
+    len: u64,
+    start_va: u64,
+    perms: UserPerms,
+    space: &mut AddressSpace,
+) -> Result<(), MapError> {
+    let mut remaining_bytes = len;
+    let mut count: u64 = 0;
+    let mut src = start_addr as *mut u8;
+
+    while remaining_bytes != 0 {
+        let frame = frame_allocator::alloc_zeroed_frame().ok_or(MapError::OutOfMemory)?;
+        let size = remaining_bytes.min(PAGE);
+
+        unsafe {
+            core::ptr::copy_nonoverlapping(src, frame.addr().to_virt(), size as usize);
+        }
+
+        let va = start_va + (PAGE * count);
+        let pa = frame.addr();
+
+        space.map(va, frame, perms).map_err(|err| {
+            frame_allocator::free_frame(err.frame);
+            err.error
+        })?;
+
+        if perms.executable() {
+            mmu::clean_dcache_range(pa.to_virt::<u8>() as usize, size as usize);
+        }
+
+        count += 1;
+        remaining_bytes -= size;
+        unsafe {
+            src = src.add(size as usize);
+        }
+    }
+
+    unsafe {
+        asm!("dsb ish", "ic ialluis", "dsb ish", "isb", options(nostack));
+    }
+
+    Ok(())
+}
+
 #[unsafe(no_mangle)]
 #[allow(unreachable_code)]
 pub extern "C" fn kmain(dtb_ptr: u64) -> ! {
@@ -429,8 +484,8 @@ pub extern "C" fn kmain(dtb_ptr: u64) -> ! {
 
     sched::dump();
 
-    #[cfg(not(feature = "sched-tests"))]
-    sched::spawn(spawner_thread, 40).expect("Could not spawn spawner thread");
+    //#[cfg(not(feature = "sched-tests"))]
+    //sched::spawn(spawner_thread, 40).expect("Could not spawn spawner thread");
 
     cpu::allocate_stacks();
     mmu::publish_for_secondaries();
@@ -454,6 +509,44 @@ pub extern "C" fn kmain(dtb_ptr: u64) -> ! {
     }
 
     println!("Done initializing secondaries.");
+
+    let mut space = AddressSpace::new().expect("Could not create AddressSpace");
+
+    load_to_space(
+        &raw const __user_text_start as u64,
+        &raw const __user_text_end as u64 - &raw const __user_text_start as u64,
+        USER_TEXT,
+        UserPerms::X,
+        &mut space,
+    )
+    .expect("Could not load user text into space");
+
+    load_to_space(
+        &raw const __user_rodata_start as u64,
+        &raw const __user_rodata_end as u64 - &raw const __user_rodata_start as u64,
+        USER_TEXT + (&raw const __user_rodata_start as u64 - &raw const __user_text_start as u64),
+        UserPerms::R,
+        &mut space,
+    )
+    .expect("Could not load user rodata into space");
+
+    let stack_top = USER_VA_END;
+
+    for i in 0..4u64 {
+        let stack = frame_allocator::alloc_zeroed_frame().expect("Could not allocate stack frame");
+
+        let va = stack_top - (PAGE * (i + 1));
+
+        space.map(va, stack, UserPerms::RW).unwrap_or_else(|err| {
+            panic!(
+                "Could not map stack frame to va {va:#018x}. Error: {:#?}",
+                err.error
+            )
+        });
+    }
+
+    sched::spawn_user(space, USER_TEXT, USER_VA_END, 0)
+        .unwrap_or_else(|err| panic!("Could not spawn user thread. Error: {:#?}", err.error));
 
     READY.store(true, Ordering::Release);
 
@@ -597,9 +690,9 @@ fn panic(info: &PanicInfo) -> ! {
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .is_ok()
     {
-        let cpu_id = with_cpu(|cpu| cpu.id.get());
+        let mpidr = MPIDR_EL1.get() & cpu::MPIDR_AFFINITY_MASK;
         for cpu in cpu::cpus() {
-            if cpu.id.get() != cpu_id {
+            if cpu.mpidr.get() != mpidr {
                 gic::send_sgi(cpu.mpidr.get(), SGI_PANIC as u64);
             }
         }

@@ -1,6 +1,7 @@
 use core::{arch::asm, ptr::NonNull};
 
 use crate::{
+    addrspace::AddressSpace,
     exceptions::TrapFrame,
     frame_allocator::{self, Frame},
     mmu::PAGE,
@@ -20,6 +21,11 @@ pub enum ThreadState {
 #[derive(Debug, PartialEq, Eq)]
 pub enum ThreadCreateError {
     AllocationFailed,
+}
+
+pub struct UserThreadCreateError {
+    pub error: ThreadCreateError,
+    pub space: AddressSpace,
 }
 
 #[derive(Debug)]
@@ -73,6 +79,7 @@ pub struct Thread {
     pub wake_at: Option<usize>,
     pub wake_pending: bool,
     pub on_cpu: bool,
+    pub space: Option<AddressSpace>,
     stack: Option<Stack>,
 }
 
@@ -98,6 +105,7 @@ impl Thread {
             wake_at: None,
             wake_pending: false,
             on_cpu: false,
+            space: None,
         })
     }
 
@@ -110,14 +118,50 @@ impl Thread {
             wake_at: None,
             wake_pending: false,
             on_cpu: true,
+            space: None,
         }
     }
 
-    pub fn destroy(self) {
+    pub fn new_user(
+        space: AddressSpace,
+        entry: u64,
+        sp: u64,
+        arg: u64,
+    ) -> Result<Thread, UserThreadCreateError> {
+        let Some(kernel_stack) = Stack::new() else {
+            return Err(UserThreadCreateError {
+                space,
+                error: ThreadCreateError::AllocationFailed,
+            });
+        };
+
+        let frame = (kernel_stack.head() - size_of::<TrapFrame>() as u64) as *mut TrapFrame;
+
+        unsafe {
+            frame.write(TrapFrame::new_user(entry, sp, arg));
+        }
+
+        let saved_frame = unsafe { FramePtr::from_raw(frame) };
+
+        Ok(Thread {
+            id: 0,
+            status: ThreadState::Ready,
+            saved_frame,
+            stack: Some(kernel_stack),
+            wake_at: None,
+            wake_pending: false,
+            on_cpu: false,
+            space: Some(space),
+        })
+    }
+
+    pub fn destroy(self) -> Option<AddressSpace> {
         assert!(self.stack.is_some(), "Thread does not have a stack");
         if let Some(stack) = self.stack {
             stack.free();
         }
+
+        return self.space;
     }
 }
 

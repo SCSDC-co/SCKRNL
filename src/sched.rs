@@ -1,11 +1,12 @@
 use aarch64_cpu::asm::barrier;
 use aarch64_cpu::registers::*;
 
+use crate::addrspace::AddressSpace;
 use crate::cpu::{PerCpu, with_cpu};
 use crate::exceptions::TrapFrame;
 use crate::sync::{IrqGuard, IrqLock};
 use crate::thread::{FramePtr, Thread, ThreadState};
-use crate::{cpu, gic, println};
+use crate::{cpu, gic, mmu, println};
 
 pub mod special_threads;
 
@@ -20,6 +21,11 @@ static SCHED: IrqLock<Sched> = IrqLock::new(Sched::new());
 pub enum SpawnError {
     OutOfMemory,
     TableFull,
+}
+
+pub struct UserSpawnError {
+    pub error: SpawnError,
+    pub space: AddressSpace,
 }
 
 pub struct Ring<const N: usize> {
@@ -205,6 +211,12 @@ impl Sched {
     }
 
     pub fn finish_switch(&mut self, cpu: &PerCpu) {
+        let cur = cpu.current.get().unwrap();
+        match self.threads[cur].as_ref().unwrap().space.as_ref() {
+            Some(space) => space.activate(),
+            None => mmu::activate_empty_ttbr0(),
+        }
+
         let Some(prev) = cpu.prev.take() else { return };
         let idle = cpu.idle.get().unwrap();
         let t = self.threads[prev].as_mut().expect("prev thread vanished");
@@ -380,6 +392,46 @@ pub fn spawn(entry: extern "C" fn(u64), arg: u64) -> Result<usize, SpawnError> {
     }
 }
 
+fn try_spawn_user(
+    space: AddressSpace,
+    entry: u64,
+    sp: u64,
+    arg: u64,
+) -> Result<usize, UserSpawnError> {
+    let thread = Thread::new_user(space, entry, sp, arg).map_err(|err| UserSpawnError {
+        error: SpawnError::OutOfMemory,
+        space: err.space,
+    })?;
+    match SCHED.with(|s| s.insert(thread)) {
+        Ok(id) => Ok(id),
+        Err(thread) => {
+            let space = thread.destroy();
+            Err(UserSpawnError {
+                error: SpawnError::TableFull,
+                space: space.unwrap(),
+            })
+        }
+    }
+}
+
+pub fn spawn_user(
+    space: AddressSpace,
+    entry: u64,
+    sp: u64,
+    arg: u64,
+) -> Result<usize, UserSpawnError> {
+    match try_spawn_user(space, entry, sp, arg) {
+        Err(e) => {
+            if reap_all() == 0 {
+                return Err(e);
+            }
+
+            try_spawn_user(e.space, entry, sp, arg)
+        }
+        ok => ok,
+    }
+}
+
 pub fn yield_now() {
     unsafe { core::arch::asm!("svc #0", options(nostack)) };
 }
@@ -429,4 +481,18 @@ pub(crate) fn init_idle() {
 
 pub(crate) extern "C" fn finish_switch() {
     with_cpu(|cpu| SCHED.with(|s| s.finish_switch(cpu)))
+}
+
+pub(crate) fn with_current_space<R>(f: impl FnOnce(&mut AddressSpace) -> R) -> Option<R> {
+    with_cpu(|cpu| -> Option<R> {
+        SCHED.with(|s| -> Option<R> {
+            let space = s.threads[cpu.current.get().unwrap()]
+                .as_mut()
+                .unwrap()
+                .space
+                .as_mut()?;
+
+            Some(f(space))
+        })
+    })
 }
