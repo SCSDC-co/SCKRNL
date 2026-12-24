@@ -1,5 +1,6 @@
 [workspace]
 members = ["kernel", "abi"]
+resolver = "3"
 
 [profile.dev]
 panic = "abort"
