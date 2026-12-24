@@ -17,6 +17,8 @@ pub struct TrapFrame {
     pub esr: u64,
     pub far: u64,
     pub el0_sp: u64,
+    pub tpidr_el0: u64,
+    _pad: u64,
 }
 
 impl TrapFrame {
@@ -29,10 +31,12 @@ impl TrapFrame {
         TrapFrame {
             x: regs,
             elr: start_address,
-            spsr: 5,
+            spsr: 5 | (1 << 22),
             esr: 0,
             far: 0,
             el0_sp: 0,
+            tpidr_el0: 0,
+            _pad: 0,
         }
     }
 
@@ -47,6 +51,8 @@ impl TrapFrame {
             esr: 0,
             far: 0,
             el0_sp,
+            tpidr_el0: 0,
+            _pad: 0,
         }
     }
 }

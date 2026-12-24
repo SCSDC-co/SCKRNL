@@ -16,7 +16,7 @@ pub(crate) const PAGE: u64 = 4096;
 pub(crate) const ATTR_DEVICE: u64 = 0;
 pub(crate) const ATTR_NORMAL: u64 = 1;
 
-pub(crate) const SCTLR_BASE: u64 = 0x30d0_0800;
+pub(crate) const SCTLR_BASE: u64 = 0x30500800;
 const SCTLR_M: u64 = 1 << 0;
 const SCTLR_C: u64 = 1 << 2;
 const SCTLR_I: u64 = 1 << 12;
