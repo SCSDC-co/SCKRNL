@@ -1,6 +1,7 @@
 use core::arch::asm;
 
 use aarch64_cpu::registers::{Read, TTBR0_EL1, Write};
+use abi::SysError;
 use alloc::{collections::BTreeMap, vec::Vec};
 
 use crate::{
@@ -46,23 +47,6 @@ pub enum MapError {
     OutOfAsids,
     BadAlignment,
     InvalidVA,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CopyError {
-    OutOfRange,
-    NotMapped,
-    AccessDenied,
-}
-
-impl CopyError {
-    pub const fn code(self) -> u64 {
-        match self {
-            CopyError::OutOfRange => u64::MAX,
-            CopyError::NotMapped => u64::MAX - 1,
-            CopyError::AccessDenied => u64::MAX - 2,
-        }
-    }
 }
 
 pub struct MapFailure {
@@ -183,7 +167,7 @@ impl AddressSpace {
         }
 
         if !self.pages.contains_key(&va) {
-            return None; // never mapped: covers misaligned and out-of-range too
+            return None;
         }
 
         let leaf = self.leaf_slot(va)?;
@@ -204,33 +188,32 @@ impl AddressSpace {
         Some(self.pages.remove(&va).unwrap())
     }
 
-    fn translate(&self, va: u64) -> Result<(*const u8, usize), CopyError> {
+    fn translate(&self, va: u64) -> Result<(*const u8, usize), SysError> {
         if va >= USER_VA_END {
-            return Err(CopyError::OutOfRange);
+            return Err(SysError::OutOfRange);
         }
         let base = va & !(PAGE - 1);
         let off = (va & (PAGE - 1)) as usize;
 
-        let frame = self.pages.get(&base).ok_or(CopyError::NotMapped)?;
-        let desc = unsafe { self.leaf_slot(base).ok_or(CopyError::NotMapped)?.read() };
+        let frame = self.pages.get(&base).ok_or(SysError::NotMapped)?;
+        let desc = unsafe { self.leaf_slot(base).ok_or(SysError::NotMapped)?.read() };
         if desc & VALID == 0 {
-            return Err(CopyError::NotMapped);
+            return Err(SysError::NotMapped);
         }
         if desc & AP_USER == 0 {
-            return Err(CopyError::AccessDenied); // mapped, but not readable at EL0 (X-only)
+            return Err(SysError::AccessDenied);
         }
 
         let ptr = unsafe { frame.addr().to_virt::<u8>().add(off) };
         Ok((ptr as *const u8, PAGE as usize - off))
     }
 
-    pub fn read_bytes(&self, va: u64, out: &mut [u8]) -> Result<(), CopyError> {
-        // the whole range must fit in user space (this also catches wrap-around)
+    pub fn read_bytes(&self, va: u64, out: &mut [u8]) -> Result<(), SysError> {
         let end = va
             .checked_add(out.len() as u64)
-            .ok_or(CopyError::OutOfRange)?;
+            .ok_or(SysError::OutOfRange)?;
         if end > USER_VA_END {
-            return Err(CopyError::OutOfRange);
+            return Err(SysError::OutOfRange);
         }
 
         let mut done = 0;
