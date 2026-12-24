@@ -1,14 +1,18 @@
+use abi::Syscall;
+
 use crate::{exceptions::TrapFrame, print, sched};
 
 const DEBUG_WRITE_MAX: usize = 256;
 
 pub fn handle_syscall(id: u64, kernel: bool, frame: &mut TrapFrame) -> Option<*mut TrapFrame> {
-    match id {
-        0 => Some(sched::switch_on_trap(frame)),
-        1 => Some(sched::exit_switch_on_trap(frame)),
-        2 => Some(sched::wait_switch_on_trap(frame.x[0] as usize, frame)),
-        3 if kernel => Some(sched::wait_for_wake_switch_on_trap(frame)),
-        4 if !kernel => Some(debug_write(frame)),
+    let call = Syscall::from_u64(id)?;
+
+    match call {
+        Syscall::Yield => Some(sched::switch_on_trap(frame)),
+        Syscall::Exit => Some(sched::exit_switch_on_trap(frame)),
+        Syscall::Wait => Some(sched::wait_switch_on_trap(frame.x[0] as usize, frame)),
+        Syscall::WaitForWake if kernel => Some(sched::wait_for_wake_switch_on_trap(frame)),
+        Syscall::DebugWrite if !kernel => Some(debug_write(frame)),
         _ => None,
     }
 }
@@ -30,7 +34,7 @@ fn debug_write(frame: &mut TrapFrame) -> *mut TrapFrame {
             }
             frame.x[0] = n as u64;
         }
-        Err(e) => frame.x[0] = e.code(),
+        Err(e) => frame.x[0] = e.to_ret(),
     }
     frame as *mut TrapFrame
 }
