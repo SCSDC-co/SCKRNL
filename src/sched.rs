@@ -23,6 +23,11 @@ pub enum SpawnError {
     TableFull,
 }
 
+pub struct UserSpawnError {
+    pub error: SpawnError,
+    pub space: AddressSpace,
+}
+
 pub struct Ring<const N: usize> {
     buf: [u8; N],
     head: usize,
@@ -382,6 +387,46 @@ pub fn spawn(entry: extern "C" fn(u64), arg: u64) -> Result<usize, SpawnError> {
                 return Err(e);
             }
             try_spawn(entry, arg)
+        }
+        ok => ok,
+    }
+}
+
+fn try_spawn_user(
+    space: AddressSpace,
+    entry: u64,
+    sp: u64,
+    arg: u64,
+) -> Result<usize, UserSpawnError> {
+    let thread = Thread::new_user(space, entry, sp, arg).map_err(|err| UserSpawnError {
+        error: SpawnError::OutOfMemory,
+        space: err.space,
+    })?;
+    match SCHED.with(|s| s.insert(thread)) {
+        Ok(id) => Ok(id),
+        Err(thread) => {
+            let space = thread.destroy();
+            Err(UserSpawnError {
+                error: SpawnError::TableFull,
+                space: space.unwrap(),
+            })
+        }
+    }
+}
+
+pub fn spawn_user(
+    space: AddressSpace,
+    entry: u64,
+    sp: u64,
+    arg: u64,
+) -> Result<usize, UserSpawnError> {
+    match try_spawn_user(space, entry, sp, arg) {
+        Err(e) => {
+            if reap_all() == 0 {
+                return Err(e);
+            }
+
+            try_spawn_user(e.space, entry, sp, arg)
         }
         ok => ok,
     }

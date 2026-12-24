@@ -91,8 +91,11 @@ extern "C" fn handle_exception(frame: &mut TrapFrame, index: u64) -> *mut TrapFr
     if from_user && index == 8 && ec != 0x15 {
         let tid = with_cpu(|c| c.current.get());
         println!(
-            "[user fault] thread {:?}: ec={:#x} far={:#x} elr={:#x}",
-            tid, ec, frame.far, frame.elr
+            "[user fault] thread {:?}: esr={:#x} far={:#x} elr={:#x}",
+            tid.unwrap(),
+            frame.esr,
+            frame.far,
+            frame.elr
         );
         if failed_syscall {
             println!("[user fault] unknown/unauthorized syscall id: {syscall_id}");
