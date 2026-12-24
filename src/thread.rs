@@ -23,6 +23,7 @@ pub enum ThreadCreateError {
     AllocationFailed,
 }
 
+#[allow(dead_code)]
 pub struct UserThreadCreateError {
     pub error: ThreadCreateError,
     pub space: AddressSpace,

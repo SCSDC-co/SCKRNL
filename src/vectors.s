@@ -1,4 +1,4 @@
-.equ FRAME_SIZE, 288
+.equ FRAME_SIZE, 304
 
 .section .text.vectors, "ax"
 
@@ -56,11 +56,13 @@
     mrs     x4, esr_el\el
     mrs     x5, far_el\el
     mrs     x6, sp_el0
-    str x2, [sp, #248]
-    str x3, [sp, #256]
-    str x4, [sp, #264]
-    str x5, [sp, #272]
-    str x6, [sp, #280]
+    str     x2, [sp, #248]
+    str     x3, [sp, #256]
+    str     x4, [sp, #264]
+    str     x5, [sp, #272]
+    str     x6, [sp, #280]
+    mrs     x6, tpidr_el0
+    str     x6, [sp, #288]
 
     mov     x1, x0
     mov     x0, sp
@@ -74,9 +76,12 @@
     ldr x3, [sp, #256]
     ldr     x4, [sp, #280]
 
-    msr elr_el\el, x2
-    msr spsr_el\el, x3
+    msr     elr_el\el, x2
+    msr     spsr_el\el, x3
     msr     sp_el0, x4
+
+    ldr     x4, [sp, #288]
+    msr     tpidr_el0, x4
 
     ldp x0, x1, [sp]
     ldp x2,  x3,  [sp, #16]
@@ -94,7 +99,7 @@
     ldp x26, x27, [sp, #208]
     ldp x28, x29, [sp, #224]
     ldr     x30, [sp, #240]
-    add sp, sp, #288
+    add sp, sp, #FRAME_SIZE
     eret
 .endm
 

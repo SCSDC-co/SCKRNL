@@ -340,6 +340,13 @@ fn init_cpu(is_secondary: bool) {
     mmu_tests::mmu_tests();
 
     CPACR_EL1.set(0);
+    TPIDRRO_EL0.set(0);
+    CNTKCTL_EL1.set(0);
+    PMUSERENR_EL0.set(0);
+
+    unsafe {
+        asm!(".arch_extension pan", "msr pan, #1", options(nostack));
+    }
 
     with_cpu(|cpu| {
         unsafe {
