@@ -7,6 +7,7 @@ name = "SCKRNL"
 version = "0.1.0"
 dependencies = [
  "aarch64-cpu",
+ "abi",
  "fdt",
  "spinning_top",
  "talc",
@@ -21,6 +22,10 @@ dependencies = [
  "arm-targets",
  "tock-registers",
 ]
+
+[[package]]
+name = "abi"
+version = "0.1.0"
 
 [[package]]
 name = "allocator-api2"
