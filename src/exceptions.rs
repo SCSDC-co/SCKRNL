@@ -58,7 +58,7 @@ impl TrapFrame {
 }
 
 const _: () = {
-    assert!(size_of::<TrapFrame>() == 288);
+    assert!(size_of::<TrapFrame>() == 304);
     assert!(offset_of!(TrapFrame, elr) == 248);
     assert!(offset_of!(TrapFrame, far) == 272);
     assert!(offset_of!(TrapFrame, spsr) == 256);

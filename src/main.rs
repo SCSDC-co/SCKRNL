@@ -591,9 +591,13 @@ extern "C" fn spawner_thread(num: u64) {
 }
 
 extern "C" fn test_thread(num: u64) {
+    write_sys!(
+        "TPIDR_EL0",
+        with_cpu(|cpu| (cpu.current.get().unwrap())) as u64
+    );
     for _ in 0..20 {
-        let (cpu_id, thread_id) = with_cpu(|cpu| (cpu.id.get(), cpu.current.get().unwrap()));
-        println!("Thread {thread_id} running on cpu {cpu_id}");
+        let cpu_id = with_cpu(|cpu| cpu.id.get());
+        println!("Thread {} running on cpu {cpu_id}", read_sys!("TPIDR_EL0"));
         if num == 1 {
             sched::dump();
         }
