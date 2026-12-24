@@ -339,6 +339,8 @@ fn init_cpu(is_secondary: bool) {
     #[cfg(feature = "mmu-tests")]
     mmu_tests::mmu_tests();
 
+    CPACR_EL1.set(0);
+
     with_cpu(|cpu| {
         unsafe {
             gic::wake_redistributor(cpu.redistributor.get().unwrap());
@@ -484,8 +486,8 @@ pub extern "C" fn kmain(dtb_ptr: u64) -> ! {
 
     sched::dump();
 
-    //#[cfg(not(feature = "sched-tests"))]
-    //sched::spawn(spawner_thread, 40).expect("Could not spawn spawner thread");
+    #[cfg(not(feature = "sched-tests"))]
+    sched::spawn(spawner_thread, 10).expect("Could not spawn spawner thread");
 
     cpu::allocate_stacks();
     mmu::publish_for_secondaries();
