@@ -25,6 +25,10 @@ fn main(arg: u64) {
         1 => unmapped_tests(),
         2 => kernel_memory_access(),
         3 => kernel_only_syscall(),
+        4 => float_test(),
+        5 => cntcvct_test(),
+        6 => pmccntr_test(),
+
         _ => panic!("Unknown test: {arg}"),
     }
 }
@@ -88,5 +92,37 @@ fn kernel_memory_access() {
 fn kernel_only_syscall() {
     println!("Kernel only syscall test");
 
-    wait_for_wake();
+    match wait_for_wake() {
+        Ok(_) => panic!("Call to kernel-only syscall was valid"),
+        Err(err) => println!("Call to kernel-only syscall returned error (good). Error: {err:#?}"),
+    };
+}
+
+fn float_test() {
+    println!("Floating point registers test");
+    unsafe {
+        asm!(
+            ".arch_extension fp",
+            "fmov d0, xzr",
+            ".arch_extension nofp",
+            options(nostack, nomem),
+        );
+    }
+    panic!("BUG: survived an FP instruction at EL0");
+}
+
+fn cntcvct_test() {
+    println!("CNTVCT_EL0 read test");
+
+    unsafe { asm!("mrs x0, S3_3_C14_C0_2") }
+
+    panic!("Read of register CNTVCT_EL0 did not panic");
+}
+
+fn pmccntr_test() {
+    println!("PMCCNTR_EL0 read test");
+
+    unsafe { asm!("mrs x0, PMCCNTR_EL0") }
+
+    panic!("Read of register PMCCNTR_EL0 did not panic");
 }

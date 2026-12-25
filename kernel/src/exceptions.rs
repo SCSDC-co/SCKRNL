@@ -68,7 +68,6 @@ const _: () = {
 static IN_HANDLER: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn handle_exception(frame: &mut TrapFrame, index: u64) -> *mut TrapFrame {
-    let mut failed_syscall = false;
     let ec = (frame.esr >> 26) & 0x3F;
     let syscall_id = {
         let immediate = frame.esr & 0xFFFF;
@@ -87,11 +86,13 @@ extern "C" fn handle_exception(frame: &mut TrapFrame, index: u64) -> *mut TrapFr
     }
 
     if (ec == 0x11 || ec == 0x15) && (index == 4 || index == 8) {
-        if let Some(ret) = syscalls::handle_syscall(syscall_id, !from_user, frame) {
-            return ret;
+        match syscalls::handle_syscall(syscall_id, !from_user, frame) {
+            Ok(ret) => return ret,
+            Err(err) => {
+                frame.x[0] = err.to_ret();
+                return frame;
+            }
         }
-
-        failed_syscall = true;
     }
 
     if from_user && index == 8 {
@@ -103,9 +104,6 @@ extern "C" fn handle_exception(frame: &mut TrapFrame, index: u64) -> *mut TrapFr
             frame.far,
             frame.elr
         );
-        if failed_syscall {
-            println!("[user fault] unknown/unauthorized syscall id: {syscall_id}");
-        }
         return sched::exit_switch_on_trap(frame);
     }
 
@@ -165,10 +163,6 @@ extern "C" fn handle_exception(frame: &mut TrapFrame, index: u64) -> *mut TrapFr
         } else {
             println!("x{:<2}: {:#018x}", reg * 2, contents[0]);
         }
-    }
-
-    if failed_syscall {
-        println!("Additional information: Unknown syscall id: {syscall_id}");
     }
 
     IN_HANDLER.store(false, Ordering::Release);
