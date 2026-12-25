@@ -28,6 +28,7 @@ macro_rules! entry {
 
 pub fn yield_proc() {
     unsafe {
+        #[allow(unused_must_use)]
         raw::syscall::<{ Syscall::Yield as u16 }>(0, 0, 0, 0, 0, 0);
     }
 }
@@ -38,14 +39,13 @@ pub fn exit() -> ! {
 
 pub fn wait(ms: u64) {
     unsafe {
+        #[allow(unused_must_use)]
         raw::syscall::<{ Syscall::Wait as u16 }>(ms, 0, 0, 0, 0, 0);
     }
 }
 
-pub fn wait_for_wake() {
-    unsafe {
-        raw::syscall::<{ Syscall::WaitForWake as u16 }>(0, 0, 0, 0, 0, 0);
-    }
+pub fn wait_for_wake() -> Result<(), SysError> {
+    unsafe { raw::syscall::<{ Syscall::WaitForWake as u16 }>(0, 0, 0, 0, 0, 0).map(|_| ()) }
 }
 
 pub fn debug_write(mut s: &str) -> Result<(), SysError> {
@@ -56,7 +56,7 @@ pub fn debug_write(mut s: &str) -> Result<(), SysError> {
         }
         let (chunk, rest) = s.split_at(n);
 
-        let ret = unsafe {
+        unsafe {
             raw::syscall::<{ Syscall::DebugWrite as u16 }>(
                 chunk.as_ptr() as u64,
                 chunk.len() as u64,
@@ -65,8 +65,9 @@ pub fn debug_write(mut s: &str) -> Result<(), SysError> {
                 0,
                 0,
             )
-        };
-        SysError::check(ret)?;
+        }
+        .map(|_| ())?;
+
         s = rest;
     }
     Ok(())

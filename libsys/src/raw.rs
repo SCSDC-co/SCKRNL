@@ -1,5 +1,14 @@
 use core::arch::asm;
-pub unsafe fn syscall<const N: u16>(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u64 {
+
+use abi::SysError;
+pub unsafe fn syscall<const N: u16>(
+    a0: u64,
+    a1: u64,
+    a2: u64,
+    a3: u64,
+    a4: u64,
+    a5: u64,
+) -> Result<u64, SysError> {
     let ret: u64;
     unsafe {
         asm!("svc #{n}",
@@ -13,7 +22,7 @@ pub unsafe fn syscall<const N: u16>(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64,
             options(nostack)
         )
     }
-    ret
+    SysError::check(ret)
 }
 
 pub unsafe fn syscall_dyn(
@@ -24,7 +33,7 @@ pub unsafe fn syscall_dyn(
     a3: u64,
     a4: u64,
     a5: u64,
-) -> u64 {
+) -> Result<u64, SysError> {
     let ret: u64;
     unsafe {
         asm!("svc #0xFFFF",
@@ -38,5 +47,5 @@ pub unsafe fn syscall_dyn(
             options(nostack)
         )
     }
-    ret
+    SysError::check(ret)
 }

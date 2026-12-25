@@ -13,14 +13,14 @@ pub enum Syscall {
 }
 
 impl Syscall {
-    pub const fn from_u64(n: u64) -> Option<Self> {
+    pub const fn from_u64(n: u64) -> Result<Self, SysError> {
         match n {
-            0 => Some(Self::Yield),
-            1 => Some(Self::Exit),
-            2 => Some(Self::Wait),
-            3 => Some(Self::WaitForWake),
-            4 => Some(Self::DebugWrite),
-            _ => None,
+            0 => Ok(Self::Yield),
+            1 => Ok(Self::Exit),
+            2 => Ok(Self::Wait),
+            3 => Ok(Self::WaitForWake),
+            4 => Ok(Self::DebugWrite),
+            _ => Err(SysError::UnknownSyscall),
         }
     }
 }
