@@ -5,6 +5,19 @@ use abi::{DEBUG_WRITE_MAX, SysError, Syscall};
 mod raw;
 mod write;
 
+#[macro_export]
+macro_rules! entry {
+    ($main:path) => {
+        #[unsafe(no_mangle)]
+        #[unsafe(link_section = ".text.start")]
+        pub extern "C" fn _start(arg: u64) -> ! {
+            let main: fn(u64) = $main;
+            main(arg);
+            $crate::exit()
+        }
+    };
+}
+
 pub fn yield_proc() {
     unsafe {
         raw::syscall::<{ Syscall::Yield as u16 }>(0, 0, 0, 0, 0, 0);
