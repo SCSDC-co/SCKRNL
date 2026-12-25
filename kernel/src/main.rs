@@ -443,7 +443,7 @@ pub extern "C" fn kmain(dtb_ptr: u64) -> ! {
 
     sched::dump();
 
-    #[cfg(not(feature = "sched-tests"))]
+    #[cfg(all(not(feature = "sched-tests"), not(feature = "el0-userprog")))]
     sched::spawn(spawner_thread, 10).expect("Could not spawn spawner thread");
 
     cpu::allocate_stacks();
@@ -470,7 +470,9 @@ pub extern "C" fn kmain(dtb_ptr: u64) -> ! {
     println!("Done initializing secondaries.");
 
     #[cfg(feature = "el0-userprog")]
-    userprog::spawn();
+    for i in 0..4 {
+        userprog::spawn(i);
+    }
 
     READY.store(true, Ordering::Release);
 

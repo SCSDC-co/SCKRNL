@@ -38,7 +38,7 @@ fn load_segment(
         .unwrap_or_else(|err| panic!("Could not load user segment at {offset:#x}: {err:?}"));
 }
 
-pub fn spawn() {
+pub fn spawn(arg: u64) {
     let (text_len, rodata_len) = (header(0), header(1));
     let (data_file_len, data_mem_len) = (header(2), header(3));
 
@@ -67,7 +67,7 @@ pub fn spawn() {
     )
     .expect("Could not map the user stack");
 
-    match sched::spawn_user(space, USER_TEXT, USER_VA_END, 0) {
+    match sched::spawn_user(space, USER_TEXT, USER_VA_END, arg) {
         Ok(id) => println!("Spawned user program as thread {id}"),
         Err(err) => panic!("Could not spawn user thread: {:?}", err.error),
     }
