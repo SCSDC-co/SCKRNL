@@ -94,10 +94,10 @@ extern "C" fn handle_exception(frame: &mut TrapFrame, index: u64) -> *mut TrapFr
         failed_syscall = true;
     }
 
-    if from_user && index == 8 && ec != 0x15 {
+    if from_user && index == 8 {
         let tid = with_cpu(|c| c.current.get());
         println!(
-            "[user fault] thread {:?}: esr={:#x} far={:#x} elr={:#x}",
+            "[user fault] thread {:?}: esr={:#018x} far={:#018x} elr={:#018x}",
             tid.unwrap(),
             frame.esr,
             frame.far,
