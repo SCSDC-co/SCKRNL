@@ -1,5 +1,7 @@
 #![no_std]
 
+pub const DEBUG_WRITE_MAX: usize = 256;
+
 #[repr(u16)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Syscall {

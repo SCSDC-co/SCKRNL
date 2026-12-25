@@ -1,8 +1,6 @@
-use abi::Syscall;
+use abi::{DEBUG_WRITE_MAX, Syscall};
 
 use crate::{exceptions::TrapFrame, print, sched};
-
-const DEBUG_WRITE_MAX: usize = 256;
 
 pub fn handle_syscall(id: u64, kernel: bool, frame: &mut TrapFrame) -> Option<*mut TrapFrame> {
     let call = Syscall::from_u64(id)?;
