@@ -14,7 +14,8 @@ pub unsafe fn syscall<const N: u16>(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64,
             in("x2") a2,
             in("x3") a3,
             in("x4") a4,
-            in("x5") a5
+            in("x5") a5,
+            options(nostack)
         )
     }
     ret
@@ -38,7 +39,8 @@ pub unsafe fn syscall_dyn(
             in("x3") a3,
             in("x4") a4,
             in("x5") a5,
-            in("x8") syscall as u64
+            in("x8") syscall as u64,
+            options(nostack)
         )
     }
     ret
