@@ -17,7 +17,7 @@ pub fn _print(args: fmt::Arguments) {
 #[macro_export]
 macro_rules! print {
     ($($arg:tt)*) => {
-        $crate::_print(::core::format_args!($($arg)*))
+        $crate::write::_print(::core::format_args!($($arg)*))
     };
 }
 

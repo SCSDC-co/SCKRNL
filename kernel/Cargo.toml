@@ -10,6 +10,7 @@ fault-tests = []
 sched-tests = []
 cpu-tests = []
 mmu-tests = []
+el0-userprog = []
 
 [dependencies]
 abi = { path = "../abi/" }
