@@ -7,12 +7,14 @@ usage() {
     echo "  -F name   enable a Cargo feature (repeatable, or comma-separated)" >&2
     echo "  -n        disable default features" >&2
     echo "  -c count  sets the cpu count (default: 2)" >&2
+    echo "  -u        build the user program and embed it (feature el0-userprog)" >&2
 }
 
 DEBUG=0
 CPUS=2
 FEATURES=""
 NO_DEFAULT=""
+USERPROG=0
 
 while [ $# -gt 0 ]; do
     case $1 in
@@ -42,6 +44,7 @@ while [ $# -gt 0 ]; do
         usage
         exit 0
         ;;
+    -u | --userprog) USERPROG=1 ;;
     *)
         echo "unknown option: $1" >&2
         usage
@@ -49,14 +52,29 @@ while [ $# -gt 0 ]; do
         ;;
     esac
     shift
+
 done
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 FW=$ROOT/build/firmware
 RUN=$ROOT/build/run
 ELF=$ROOT/target/aarch64-unknown-none-softfloat/debug/SCKRNL
+USER_ELF=$ROOT/target/aarch64-unknown-none-softfloat/release/user-tests
+USER_BIN=$ROOT/target/user-tests.bin
 
-cargo build --manifest-path "$ROOT/Cargo.toml" $NO_DEFAULT ${FEATURES:+--features $FEATURES}
+cd "$ROOT"
+
+case ",$FEATURES," in
+*,el0-userprog,*) USERPROG=1 ;;
+*) [ "$USERPROG" = 1 ] && FEATURES="${FEATURES:+$FEATURES,}el0-userprog" ;;
+esac
+
+if [ "$USERPROG" = 1 ]; then
+    cargo build -p user-tests --release
+    aarch64-linux-gnu-objcopy -O binary "$USER_ELF" "$USER_BIN"
+fi
+
+cargo build -p SCKRNL $NO_DEFAULT ${FEATURES:+--features $FEATURES}
 mkdir -p "$RUN"
 
 cp "$FW/uboot/u-boot.bin" "$RUN/bl33.bin"

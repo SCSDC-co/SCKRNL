@@ -1,9 +1,17 @@
 #![no_std]
 
+use core::{
+    arch::asm,
+    panic::PanicInfo,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
 use abi::{DEBUG_WRITE_MAX, SysError, Syscall};
 
-mod raw;
-mod write;
+pub mod raw;
+pub mod write;
+
+static PANICKING: AtomicBool = AtomicBool::new(false);
 
 #[macro_export]
 macro_rules! entry {
@@ -24,10 +32,8 @@ pub fn yield_proc() {
     }
 }
 
-pub fn exit() {
-    unsafe {
-        raw::syscall::<{ Syscall::Exit as u16 }>(0, 0, 0, 0, 0, 0);
-    }
+pub fn exit() -> ! {
+    unsafe { asm!("svc #{n}", "b .", n = const Syscall::Exit as u16, options(noreturn)) }
 }
 
 pub fn wait(ms: u64) {
@@ -64,4 +70,13 @@ pub fn debug_write(mut s: &str) -> Result<(), SysError> {
         s = rest;
     }
     Ok(())
+}
+
+#[panic_handler]
+fn panic(info: &PanicInfo) -> ! {
+    if !PANICKING.swap(true, Ordering::AcqRel) {
+        println!("USERSPACE CRASH!\nInfo: {info}");
+    }
+
+    exit()
 }

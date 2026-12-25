@@ -91,3 +91,11 @@ name = "tock-registers"
 version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc2477fb5e50cca83e3c38fd91757ffd87382baf2a3e032f10e9b29a9a50474b"
+
+[[package]]
+name = "user-tests"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "libsys",
+]

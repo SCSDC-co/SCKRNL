@@ -37,13 +37,6 @@ SECTIONS {
     .rodata : AT(ADDR(.rodata) - HIGH_BASE) {
         *(.rodata .rodata.*)
         . = ALIGN(4096);
-        __user_text_start = .;
-        KEEP(*(.user.text))
-        __user_text_end = .;
-        . = ALIGN(4096);
-        __user_rodata_start = .;
-        KEEP(*(.user.rodata))
-        __user_rodata_end = .;
     }
     . = ALIGN(4096);
     __rodata_end = .;
