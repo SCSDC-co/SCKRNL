@@ -3,14 +3,20 @@ use core::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+use kcore::handle::HandleTable;
+
 use crate::{addrspace::AddressSpace, sync::IrqLock};
 
 static NEXT_PID: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Clone)]
+pub enum KernelObject {}
 
 pub struct Process {
     id: u64,
     ttbr0: u64,
     space: IrqLock<AddressSpace>,
+    handle_table: IrqLock<HandleTable<KernelObject>>,
 }
 
 impl Process {
@@ -33,6 +39,7 @@ impl Process {
             id: NEXT_PID.fetch_add(1, Ordering::Relaxed),
             ttbr0,
             space: IrqLock::new(space),
+            handle_table: IrqLock::new(HandleTable::new()),
         }
     }
 }

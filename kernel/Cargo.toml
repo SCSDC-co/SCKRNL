@@ -13,6 +13,7 @@ mmu-tests = []
 el0-userprog = []
 
 [dependencies]
+kcore = { path = "../kcore/" }
 abi = { path = "../abi/" }
 aarch64-cpu = "12.0.0"
 fdt = "0.1.5"

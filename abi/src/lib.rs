@@ -1,6 +1,32 @@
 #![no_std]
 
+pub mod handle;
+
 pub const DEBUG_WRITE_MAX: usize = 256;
+
+macro_rules! sys_errors {
+    ($($name:ident = $value:literal,)*) => {
+        #[repr(i64)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum SysError {
+            $($name = $value,)*
+            UnknownError = -4095,
+        }
+
+        impl SysError {
+            pub const fn to_ret(self) -> u64 {
+                self as i64 as u64
+            }
+
+            pub const fn from_ret(ret: i64) -> Self {
+                match ret {
+                    $($value => Self::$name,)*
+                    _ => Self::UnknownError,
+                }
+            }
+        }
+    };
+}
 
 #[repr(u16)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,33 +51,17 @@ impl Syscall {
     }
 }
 
-#[repr(i64)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SysError {
+sys_errors! {
     UnknownSyscall = -1,
     OutOfRange = -2,
     NotMapped = -3,
     AccessDenied = -4,
     UnauthorizedSyscall = -5,
-    UnknownError = -4095,
+    BadHandle = -6,
+    TableFull = -7,
 }
 
 impl SysError {
-    pub const fn to_ret(self) -> u64 {
-        self as i64 as u64
-    }
-
-    pub const fn from_ret(ret: i64) -> Self {
-        match ret {
-            -1 => Self::UnknownSyscall,
-            -2 => Self::OutOfRange,
-            -3 => Self::NotMapped,
-            -4 => Self::AccessDenied,
-            -5 => Self::UnauthorizedSyscall,
-            _ => Self::UnknownError,
-        }
-    }
-
     pub fn check(ret: u64) -> Result<u64, Self> {
         let r = ret as i64;
         if (-4095..0).contains(&r) {
