@@ -1,5 +1,3 @@
-
-use aarch64_cpu::registers::Read;
 use fdt::{Fdt, standard_nodes::MemoryRegion};
 
 use crate::{cpu, layout::PhysAddr, println, write_sys};

@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use core::arch::asm;
 
 use aarch64_cpu::registers::{Read, TTBR0_EL1, Write};
@@ -15,7 +16,6 @@ use crate::{
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[allow(dead_code)]
 pub enum UserPerms {
     R,
     RW,

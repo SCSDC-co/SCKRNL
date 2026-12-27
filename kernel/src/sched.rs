@@ -1,9 +1,12 @@
 use aarch64_cpu::asm::barrier;
 use aarch64_cpu::registers::*;
+use abi::{SysError, Syscall};
+use alloc::sync::Arc;
 
 use crate::addrspace::AddressSpace;
 use crate::cpu::{PerCpu, with_cpu};
 use crate::exceptions::TrapFrame;
+use crate::process::Process;
 use crate::sync::{IrqGuard, IrqLock};
 use crate::thread::{FramePtr, Thread, ThreadState};
 use crate::{cpu, gic, mmu, println};
@@ -25,7 +28,7 @@ pub enum SpawnError {
 
 pub struct UserSpawnError {
     pub error: SpawnError,
-    pub space: AddressSpace,
+    pub process: Arc<Process>,
 }
 
 pub struct Ring<const N: usize> {
@@ -212,8 +215,8 @@ impl Sched {
 
     pub fn finish_switch(&mut self, cpu: &PerCpu) {
         let cur = cpu.current.get().unwrap();
-        match self.threads[cur].as_ref().unwrap().space.as_ref() {
-            Some(space) => space.activate(),
+        match self.threads[cur].as_ref().unwrap().process.as_ref() {
+            Some(proc) => proc.with_space(|space| space.activate()),
             None => mmu::activate_empty_ttbr0(),
         }
 
@@ -393,55 +396,67 @@ pub fn spawn(entry: extern "C" fn(u64), arg: u64) -> Result<usize, SpawnError> {
 }
 
 fn try_spawn_user(
-    space: AddressSpace,
+    process: Arc<Process>,
     entry: u64,
     sp: u64,
     arg: u64,
 ) -> Result<usize, UserSpawnError> {
-    let thread = Thread::new_user(space, entry, sp, arg).map_err(|err| UserSpawnError {
+    let thread = Thread::new_user(process, entry, sp, arg).map_err(|err| UserSpawnError {
         error: SpawnError::OutOfMemory,
-        space: err.space,
+        process: err.process,
     })?;
     match SCHED.with(|s| s.insert(thread)) {
         Ok(id) => Ok(id),
         Err(thread) => {
-            let space = thread.destroy();
+            let proc = thread.destroy();
             Err(UserSpawnError {
                 error: SpawnError::TableFull,
-                space: space.unwrap(),
+                process: proc.unwrap(),
             })
         }
     }
 }
 
 pub fn spawn_user(
-    space: AddressSpace,
+    process: Arc<Process>,
     entry: u64,
     sp: u64,
     arg: u64,
 ) -> Result<usize, UserSpawnError> {
-    match try_spawn_user(space, entry, sp, arg) {
+    match try_spawn_user(process, entry, sp, arg) {
         Err(e) => {
             if reap_all() == 0 {
                 return Err(e);
             }
 
-            try_spawn_user(e.space, entry, sp, arg)
+            try_spawn_user(e.process, entry, sp, arg)
         }
         ok => ok,
     }
 }
 
+pub unsafe fn syscall<const N: u16>(a0: u64, a1: u64) -> Result<u64, SysError> {
+    let ret: u64;
+    unsafe { core::arch::asm!("svc #{n}", n = const N, inlateout("x0") a0 => ret, in("x1") a1) }
+    SysError::check(ret)
+}
+
 pub fn yield_now() {
-    unsafe { core::arch::asm!("svc #0", options(nostack)) };
+    unsafe {
+        let _ = syscall::<{ Syscall::Yield as u16 }>(0, 0);
+    }
 }
 
 pub fn wait(time: u64) {
-    unsafe { core::arch::asm!("svc #2", options(nostack), in("x0") time) }
+    unsafe {
+        let _ = syscall::<{ Syscall::Wait as u16 }>(time, 0);
+    }
 }
 
 pub fn wait_for_wake() {
-    unsafe { core::arch::asm!("svc #3", options(nostack)) }
+    unsafe {
+        let _ = syscall::<{ Syscall::WaitForWake as u16 }>(0, 0);
+    }
 }
 
 pub(crate) fn tick() -> bool {
@@ -486,13 +501,13 @@ pub(crate) extern "C" fn finish_switch() {
 pub(crate) fn with_current_space<R>(f: impl FnOnce(&mut AddressSpace) -> R) -> Option<R> {
     with_cpu(|cpu| -> Option<R> {
         SCHED.with(|s| -> Option<R> {
-            let space = s.threads[cpu.current.get().unwrap()]
+            let process = s.threads[cpu.current.get().unwrap()]
                 .as_mut()
                 .unwrap()
-                .space
+                .process
                 .as_mut()?;
 
-            Some(f(space))
+            Some(process.with_space(f))
         })
     })
 }
