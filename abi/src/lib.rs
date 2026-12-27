@@ -32,6 +32,7 @@ pub enum SysError {
     OutOfRange = -2,
     NotMapped = -3,
     AccessDenied = -4,
+    UnauthorizedSyscall = -5,
     UnknownError = -4095,
 }
 
@@ -46,6 +47,7 @@ impl SysError {
             -2 => Self::OutOfRange,
             -3 => Self::NotMapped,
             -4 => Self::AccessDenied,
+            -5 => Self::UnauthorizedSyscall,
             _ => Self::UnknownError,
         }
     }
