@@ -1,11 +1,15 @@
 use core::arch::asm;
 
+use alloc::sync::Arc;
+
 use crate::{
     addrspace::{AddressSpace, MapError, UserPerms},
     frame_allocator,
     layout::USER_VA_END,
     mmu::{self, PAGE},
-    println, sched,
+    println,
+    process::Process,
+    sched,
 };
 
 static USER_BIN: &[u8] = include_bytes!("../../target/user-tests.bin");
@@ -67,7 +71,9 @@ pub fn spawn(arg: u64) {
     )
     .expect("Could not map the user stack");
 
-    match sched::spawn_user(space, USER_TEXT, USER_VA_END, arg) {
+    let proc = Arc::new(Process::new(space));
+
+    match sched::spawn_user(proc, USER_TEXT, USER_VA_END, arg) {
         Ok(id) => println!("Spawned user program as thread {id}"),
         Err(err) => panic!("Could not spawn user thread: {:?}", err.error),
     }

@@ -23,6 +23,7 @@ pub enum UserPerms {
     X,
 }
 
+#[allow(dead_code)]
 impl UserPerms {
     pub fn writable(self) -> bool {
         matches!(self, UserPerms::RW)

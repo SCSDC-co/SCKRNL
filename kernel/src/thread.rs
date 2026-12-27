@@ -1,10 +1,12 @@
 use core::{arch::asm, ptr::NonNull};
 
+use alloc::sync::Arc;
+
 use crate::{
-    addrspace::AddressSpace,
     exceptions::TrapFrame,
     frame_allocator::{self, Frame},
     mmu::PAGE,
+    process::Process,
 };
 const STACK_FRAMES: usize = 4;
 
@@ -26,7 +28,7 @@ pub enum ThreadCreateError {
 #[allow(dead_code)]
 pub struct UserThreadCreateError {
     pub error: ThreadCreateError,
-    pub space: AddressSpace,
+    pub process: Arc<Process>,
 }
 
 #[derive(Debug)]
@@ -80,7 +82,7 @@ pub struct Thread {
     pub wake_at: Option<usize>,
     pub wake_pending: bool,
     pub on_cpu: bool,
-    pub space: Option<AddressSpace>,
+    pub process: Option<Arc<Process>>,
     stack: Option<Stack>,
 }
 
@@ -106,7 +108,7 @@ impl Thread {
             wake_at: None,
             wake_pending: false,
             on_cpu: false,
-            space: None,
+            process: None,
         })
     }
 
@@ -119,19 +121,19 @@ impl Thread {
             wake_at: None,
             wake_pending: false,
             on_cpu: true,
-            space: None,
+            process: None,
         }
     }
 
     pub fn new_user(
-        space: AddressSpace,
+        process: Arc<Process>,
         entry: u64,
         sp: u64,
         arg: u64,
     ) -> Result<Thread, UserThreadCreateError> {
         let Some(kernel_stack) = Stack::new() else {
             return Err(UserThreadCreateError {
-                space,
+                process,
                 error: ThreadCreateError::AllocationFailed,
             });
         };
@@ -152,17 +154,17 @@ impl Thread {
             wake_at: None,
             wake_pending: false,
             on_cpu: false,
-            space: Some(space),
+            process: Some(process),
         })
     }
 
-    pub fn destroy(self) -> Option<AddressSpace> {
+    pub fn destroy(self) -> Option<Arc<Process>> {
         assert!(self.stack.is_some(), "Thread does not have a stack");
         if let Some(stack) = self.stack {
             stack.free();
         }
 
-        return self.space;
+        return self.process;
     }
 }
 

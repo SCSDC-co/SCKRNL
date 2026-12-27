@@ -1,10 +1,9 @@
 #![no_std]
 #![no_main]
 
-use crate::addrspace::{AddressSpace, MapError, UserPerms};
 use crate::cpu::with_cpu;
 use crate::irq::SGI_PANIC;
-use crate::layout::{PhysAddr, USER_VA_END};
+use crate::layout::PhysAddr;
 use crate::mmu::PAGE;
 use crate::sched::special_threads::idle;
 use crate::sync::RawIrqSpinlock;
@@ -34,6 +33,7 @@ mod gic;
 mod irq;
 mod layout;
 mod mmu;
+mod process;
 mod sched;
 mod sync;
 mod syscalls;
