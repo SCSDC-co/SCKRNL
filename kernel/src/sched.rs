@@ -1,11 +1,12 @@
 use aarch64_cpu::asm::barrier;
 use aarch64_cpu::registers::*;
+use abi::{SysError, Syscall};
 use alloc::sync::Arc;
 
 use crate::addrspace::AddressSpace;
 use crate::cpu::{PerCpu, with_cpu};
 use crate::exceptions::TrapFrame;
-use crate::process::{self, Process};
+use crate::process::Process;
 use crate::sync::{IrqGuard, IrqLock};
 use crate::thread::{FramePtr, Thread, ThreadState};
 use crate::{cpu, gic, mmu, println};
@@ -434,16 +435,28 @@ pub fn spawn_user(
     }
 }
 
+pub unsafe fn syscall<const N: u16>(a0: u64, a1: u64) -> Result<u64, SysError> {
+    let ret: u64;
+    unsafe { core::arch::asm!("svc #{n}", n = const N, inlateout("x0") a0 => ret, in("x1") a1) }
+    SysError::check(ret)
+}
+
 pub fn yield_now() {
-    unsafe { core::arch::asm!("svc #0", options(nostack)) };
+    unsafe {
+        let _ = syscall::<{ Syscall::Yield as u16 }>(0, 0);
+    }
 }
 
 pub fn wait(time: u64) {
-    unsafe { core::arch::asm!("svc #2", options(nostack), in("x0") time) }
+    unsafe {
+        let _ = syscall::<{ Syscall::Wait as u16 }>(time, 0);
+    }
 }
 
 pub fn wait_for_wake() {
-    unsafe { core::arch::asm!("svc #3", options(nostack)) }
+    unsafe {
+        let _ = syscall::<{ Syscall::WaitForWake as u16 }>(0, 0);
+    }
 }
 
 pub(crate) fn tick() -> bool {

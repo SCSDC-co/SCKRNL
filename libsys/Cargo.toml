@@ -5,3 +5,7 @@ edition = "2024"
 
 [dependencies]
 abi = { path = "../abi/" }
+
+[features]
+default = ["panic_handler"]
+panic_handler = []

@@ -510,7 +510,7 @@ extern "C" fn spawner_thread(num: u64) {
 extern "C" fn test_thread(num: u64) {
     write_sys!(
         "TPIDR_EL0",
-        with_cpu(|cpu| (cpu.current.get().unwrap())) as u64
+        with_cpu(|cpu| cpu.current.get().unwrap()) as u64
     );
     for _ in 0..20 {
         let cpu_id = with_cpu(|cpu| cpu.id.get());

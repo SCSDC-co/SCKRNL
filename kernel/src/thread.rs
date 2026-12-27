@@ -125,6 +125,7 @@ impl Thread {
         }
     }
 
+    #[allow(dead_code)]
     pub fn new_user(
         process: Arc<Process>,
         entry: u64,

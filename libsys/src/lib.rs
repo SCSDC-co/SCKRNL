@@ -44,10 +44,6 @@ pub fn wait(ms: u64) {
     }
 }
 
-pub fn wait_for_wake() -> Result<(), SysError> {
-    unsafe { raw::syscall::<{ Syscall::WaitForWake as u16 }>(0, 0, 0, 0, 0, 0).map(|_| ()) }
-}
-
 pub fn debug_write(mut s: &str) -> Result<(), SysError> {
     while !s.is_empty() {
         let mut n = s.len().min(DEBUG_WRITE_MAX);
@@ -73,6 +69,7 @@ pub fn debug_write(mut s: &str) -> Result<(), SysError> {
     Ok(())
 }
 
+#[cfg(feature = "panic_handler")]
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
     if !PANICKING.swap(true, Ordering::AcqRel) {

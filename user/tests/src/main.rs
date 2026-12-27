@@ -6,7 +6,8 @@ use core::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use libsys::{entry, println, wait, wait_for_wake};
+use abi::Syscall;
+use libsys::{entry, println, raw::syscall, wait};
 
 const MAGIC: u64 = 0x1122_3344_5566_7788;
 const KERNEL_ADDR: u64 = 0xFFFF_FF80_4040_0000;
@@ -92,8 +93,8 @@ fn kernel_memory_access() {
 fn kernel_only_syscall() {
     println!("Kernel only syscall test");
 
-    match wait_for_wake() {
-        Ok(_) => panic!("Call to kernel-only syscall was valid"),
+    match unsafe { syscall::<{ Syscall::WaitForWake as u16 }>(0, 0, 0, 0, 0, 0) } {
+        Ok(ret) => panic!("Call to kernel-only syscall was valid. Return value: {ret}"),
         Err(err) => println!("Call to kernel-only syscall returned error (good). Error: {err:#?}"),
     };
 }
