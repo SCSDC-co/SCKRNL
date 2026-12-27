@@ -443,19 +443,19 @@ pub unsafe fn syscall<const N: u16>(a0: u64, a1: u64) -> Result<u64, SysError> {
 
 pub fn yield_now() {
     unsafe {
-        let _ = syscall::<{ Syscall::Yield as u16 }>(0, 0);
+        syscall::<{ Syscall::Yield as u16 }>(0, 0).expect("Yield error");
     }
 }
 
 pub fn wait(time: u64) {
     unsafe {
-        let _ = syscall::<{ Syscall::Wait as u16 }>(time, 0);
+        syscall::<{ Syscall::Wait as u16 }>(time, 0).expect("Wait error");
     }
 }
 
 pub fn wait_for_wake() {
     unsafe {
-        let _ = syscall::<{ Syscall::WaitForWake as u16 }>(0, 0);
+        syscall::<{ Syscall::WaitForWake as u16 }>(0, 0).expect("WaitForWake error");
     }
 }
 

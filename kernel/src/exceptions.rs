@@ -86,13 +86,7 @@ extern "C" fn handle_exception(frame: &mut TrapFrame, index: u64) -> *mut TrapFr
     }
 
     if (ec == 0x11 || ec == 0x15) && (index == 4 || index == 8) {
-        match syscalls::handle_syscall(syscall_id, !from_user, frame) {
-            Ok(ret) => return ret,
-            Err(err) => {
-                frame.x[0] = err.to_ret();
-                return frame;
-            }
-        }
+        return syscalls::handle_syscall(syscall_id, !from_user, frame);
     }
 
     if from_user && index == 8 {
