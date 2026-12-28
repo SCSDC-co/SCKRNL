@@ -6,8 +6,15 @@ use core::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use abi::Syscall;
-use libsys::{entry, println, raw::syscall, wait};
+use abi::{
+    SysError, Syscall,
+    handle::{Handle, Rights},
+};
+use libsys::{
+    close_handle, duplicate_handle, entry, println,
+    raw::{syscall, syscall_dyn},
+    wait,
+};
 
 const MAGIC: u64 = 0x1122_3344_5566_7788;
 const KERNEL_ADDR: u64 = 0xFFFF_FF80_4040_0000;
@@ -29,6 +36,7 @@ fn main(arg: u64) {
         4 => float_test(),
         5 => cntcvct_test(),
         6 => pmccntr_test(),
+        7 => handle_error_tests(),
 
         _ => panic!("Unknown test: {arg}"),
     }
@@ -126,4 +134,38 @@ fn pmccntr_test() {
     unsafe { asm!("mrs x0, PMCCNTR_EL0") }
 
     panic!("Read of register PMCCNTR_EL0 did not panic");
+}
+
+fn handle_error_tests() {
+    println!("Handle error tests");
+
+    for raw in [0, 1, 0x1_0000, 0xDEAD_BEEF, u32::MAX] {
+        let handle = Handle::from_raw(raw);
+        assert_eq!(
+            close_handle(handle),
+            Err(SysError::BadHandle),
+            "close {raw:#x}"
+        );
+        assert_eq!(
+            duplicate_handle(handle, Rights::READ),
+            Err(SysError::BadHandle),
+            "duplicate {raw:#x}"
+        );
+    }
+
+    const CLOSE: u16 = Syscall::HandleClose as u16;
+    const DUPLICATE: u16 = Syscall::HandleDuplicate as u16;
+
+    let ret = unsafe { syscall::<CLOSE>(1 << 32, 0, 0, 0, 0, 0) };
+    assert_eq!(ret, Err(SysError::BadHandle), "close with high bits");
+
+    for rights in [1 << 31, 1 << 32] {
+        let ret = unsafe { syscall::<DUPLICATE>(0, rights, 0, 0, 0, 0) };
+        assert_eq!(ret, Err(SysError::BadArguments), "rights {rights:#x}");
+    }
+
+    let ret = unsafe { syscall_dyn(0xABCD, 0, 0, 0, 0, 0, 0) };
+    assert_eq!(ret, Err(SysError::UnknownSyscall), "unknown syscall");
+
+    println!("Handle error tests pass");
 }

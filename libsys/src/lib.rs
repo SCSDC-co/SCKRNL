@@ -6,7 +6,10 @@ use core::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use abi::{DEBUG_WRITE_MAX, SysError, Syscall};
+use abi::{
+    DEBUG_WRITE_MAX, SysError, Syscall,
+    handle::{self, Handle, Rights},
+};
 
 pub mod raw;
 pub mod write;
@@ -66,6 +69,29 @@ pub fn debug_write(mut s: &str) -> Result<(), SysError> {
 
         s = rest;
     }
+    Ok(())
+}
+
+pub fn duplicate_handle(handle: Handle, new_rights: Rights) -> Result<Handle, SysError> {
+    let handle = unsafe {
+        raw::syscall::<{ Syscall::HandleDuplicate as u16 }>(
+            handle.raw() as u64,
+            new_rights.bits() as u64,
+            0,
+            0,
+            0,
+            0,
+        )?
+    };
+
+    Ok(Handle::from_raw(handle as u32))
+}
+
+pub fn close_handle(handle: Handle) -> Result<(), SysError> {
+    unsafe {
+        raw::syscall::<{ Syscall::HandleClose as u16 }>(handle.raw() as u64, 0, 0, 0, 0, 0)?;
+    }
+
     Ok(())
 }
 

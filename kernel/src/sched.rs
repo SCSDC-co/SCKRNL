@@ -3,7 +3,6 @@ use aarch64_cpu::registers::*;
 use abi::{SysError, Syscall};
 use alloc::sync::Arc;
 
-use crate::addrspace::AddressSpace;
 use crate::cpu::{PerCpu, with_cpu};
 use crate::exceptions::TrapFrame;
 use crate::process::Process;
@@ -498,16 +497,15 @@ pub(crate) extern "C" fn finish_switch() {
     with_cpu(|cpu| SCHED.with(|s| s.finish_switch(cpu)))
 }
 
-pub(crate) fn with_current_space<R>(f: impl FnOnce(&mut AddressSpace) -> R) -> Option<R> {
-    with_cpu(|cpu| -> Option<R> {
-        SCHED.with(|s| -> Option<R> {
-            let process = s.threads[cpu.current.get().unwrap()]
-                .as_mut()
-                .unwrap()
+pub(crate) fn with_current_process<R>(f: impl FnOnce(&Process) -> R) -> Option<R> {
+    let process = with_cpu(|cpu| {
+        SCHED.with(|s| {
+            s.threads[cpu.current.get().unwrap()]
+                .as_ref()
+                .expect("user thread without a process")
                 .process
-                .as_mut()?;
-
-            Some(process.with_space(f))
+                .clone()
         })
-    })
+    });
+    process.as_deref().map(f)
 }

@@ -1,4 +1,7 @@
-use abi::{DEBUG_WRITE_MAX, SysError, Syscall};
+use abi::{
+    DEBUG_WRITE_MAX, SysError, Syscall,
+    handle::{Handle, Rights},
+};
 
 use crate::{exceptions::TrapFrame, print, sched};
 
@@ -9,7 +12,7 @@ enum Access {
     UserOnly,
 }
 
-type Handler = fn(&mut TrapFrame) -> *mut TrapFrame;
+type Handler = fn(&mut TrapFrame) -> Result<*mut TrapFrame, SysError>;
 
 pub fn handle_syscall(id: u64, kernel: bool, frame: &mut TrapFrame) -> *mut TrapFrame {
     let call = match Syscall::from_u64(id) {
@@ -27,7 +30,13 @@ pub fn handle_syscall(id: u64, kernel: bool, frame: &mut TrapFrame) -> *mut Trap
         return frame;
     }
 
-    handler(frame)
+    match handler(frame) {
+        Ok(f) => f,
+        Err(err) => {
+            frame.x[0] = err.to_ret();
+            frame
+        }
+    }
 }
 
 fn entry(id: Syscall) -> (Access, Handler) {
@@ -37,43 +46,41 @@ fn entry(id: Syscall) -> (Access, Handler) {
         Syscall::Wait => (Access::Shared, sys_wait),
         Syscall::WaitForWake => (Access::KernelOnly, sys_wait_for_wake),
         Syscall::DebugWrite => (Access::UserOnly, debug_write),
+        Syscall::HandleDuplicate => (Access::UserOnly, sys_duplicate_handle),
+        Syscall::HandleClose => (Access::UserOnly, sys_close_handle),
     }
 }
 
-fn sys_yield(frame: &mut TrapFrame) -> *mut TrapFrame {
+fn sys_yield(frame: &mut TrapFrame) -> Result<*mut TrapFrame, SysError> {
     frame.x[0] = 0;
-    sched::switch_on_trap(frame)
+    Ok(sched::switch_on_trap(frame))
 }
 
-fn sys_exit(frame: &mut TrapFrame) -> *mut TrapFrame {
+fn sys_exit(frame: &mut TrapFrame) -> Result<*mut TrapFrame, SysError> {
     frame.x[0] = 0;
-    sched::exit_switch_on_trap(frame)
+    Ok(sched::exit_switch_on_trap(frame))
 }
 
-fn sys_wait_for_wake(frame: &mut TrapFrame) -> *mut TrapFrame {
+fn sys_wait_for_wake(frame: &mut TrapFrame) -> Result<*mut TrapFrame, SysError> {
     frame.x[0] = 0;
-    sched::wait_for_wake_switch_on_trap(frame)
+    Ok(sched::wait_for_wake_switch_on_trap(frame))
 }
 
-fn sys_wait(frame: &mut TrapFrame) -> *mut TrapFrame {
+fn sys_wait(frame: &mut TrapFrame) -> Result<*mut TrapFrame, SysError> {
     let ms = frame.x[0] as usize;
     frame.x[0] = 0;
-    sched::wait_switch_on_trap(ms, frame)
+    Ok(sched::wait_switch_on_trap(ms, frame))
 }
 
-fn debug_write(frame: &mut TrapFrame) -> *mut TrapFrame {
+fn debug_write(frame: &mut TrapFrame) -> Result<*mut TrapFrame, SysError> {
     let ptr = frame.x[0];
     let n = (frame.x[1] as usize).min(DEBUG_WRITE_MAX);
 
     let mut buf = [0u8; DEBUG_WRITE_MAX];
     let out = &mut buf[..n];
 
-    let result = sched::with_current_space(|space| space.read_bytes(ptr, out)).unwrap();
-
-    if result.is_err() {
-        frame.x[0] = result.unwrap_err().to_ret();
-        return frame as *mut TrapFrame;
-    }
+    sched::with_current_process(|proc| proc.with_space(|space| space.read_bytes(ptr, out)))
+        .unwrap()?;
 
     match core::str::from_utf8(&buf[..n]) {
         Ok(s) => print!("{s}"),
@@ -81,5 +88,34 @@ fn debug_write(frame: &mut TrapFrame) -> *mut TrapFrame {
     }
     frame.x[0] = n as u64;
 
-    frame as *mut TrapFrame
+    Ok(frame as *mut TrapFrame)
+}
+
+fn sys_duplicate_handle(frame: &mut TrapFrame) -> Result<*mut TrapFrame, SysError> {
+    let handle = u32::try_from(frame.x[0]).map_err(|_| SysError::BadHandle)?;
+    let rights = u32::try_from(frame.x[1]).map_err(|_| SysError::BadArguments)?;
+
+    let handle = Handle::from_raw(handle);
+    let rights = Rights::from_bits(rights).ok_or(SysError::BadArguments)?;
+
+    let new = sched::with_current_process(|proc| {
+        proc.with_handle_table(|table| table.duplicate(handle, rights))
+    })
+    .unwrap()?;
+
+    frame.x[0] = new.raw() as u64;
+    Ok(frame)
+}
+
+fn sys_close_handle(frame: &mut TrapFrame) -> Result<*mut TrapFrame, SysError> {
+    let handle = u32::try_from(frame.x[0]).map_err(|_| SysError::BadHandle)?;
+
+    let handle = Handle::from_raw(handle);
+
+    sched::with_current_process(|proc| proc.with_handle_table(|table| table.remove(handle)))
+        .unwrap()?;
+
+    frame.x[0] = 0;
+
+    Ok(frame)
 }
