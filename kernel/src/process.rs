@@ -32,6 +32,10 @@ impl Process {
         self.space.with(f)
     }
 
+    pub fn with_handle_table<R>(&self, f: impl FnOnce(&mut HandleTable<KernelObject>) -> R) -> R {
+        self.handle_table.with(f)
+    }
+
     pub fn new(space: AddressSpace) -> Self {
         let ttbr0 = space.ttbr0();
 

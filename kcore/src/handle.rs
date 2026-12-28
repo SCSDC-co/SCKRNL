@@ -4,15 +4,17 @@ use abi::{
 };
 use alloc::vec::Vec;
 
-const MAX_HANDLES: usize = 100;
+pub const MAX_HANDLES: usize = 2048;
 
-struct Slot<T> {
-    generation: u16,
-    entry: Option<(T, Rights)>,
+const _: () = assert!(MAX_HANDLES <= 1 << 16);
+
+pub(crate) struct Slot<T> {
+    pub(crate) generation: u16,
+    pub(crate) entry: Option<(T, Rights)>,
 }
 
 pub struct HandleTable<T> {
-    slots: Vec<Slot<T>>,
+    pub(crate) slots: Vec<Slot<T>>,
 }
 
 impl<T> HandleTable<T> {

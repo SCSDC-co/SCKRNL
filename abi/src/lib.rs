@@ -28,28 +28,34 @@ macro_rules! sys_errors {
     };
 }
 
-#[repr(u16)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Syscall {
+macro_rules! syscalls {
+    ($($name:ident = $number:literal,)*) => {
+        #[repr(u16)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum Syscall {
+            $($name = $number,)*
+        }
+
+        impl Syscall {
+            pub const fn from_u64(n: u64) -> Result<Self, SysError> {
+                match n {
+                    $($number => Ok(Self::$name),)*
+                    _ => Err(SysError::UnknownSyscall),
+                }
+            }
+        }
+    };
+}
+
+syscalls!(
     Yield = 0,
     Exit = 1,
     Wait = 2,
     WaitForWake = 3,
     DebugWrite = 4,
-}
-
-impl Syscall {
-    pub const fn from_u64(n: u64) -> Result<Self, SysError> {
-        match n {
-            0 => Ok(Self::Yield),
-            1 => Ok(Self::Exit),
-            2 => Ok(Self::Wait),
-            3 => Ok(Self::WaitForWake),
-            4 => Ok(Self::DebugWrite),
-            _ => Err(SysError::UnknownSyscall),
-        }
-    }
-}
+    HandleDuplicate = 5,
+    HandleClose = 6,
+);
 
 sys_errors! {
     UnknownSyscall = -1,
@@ -59,6 +65,7 @@ sys_errors! {
     UnauthorizedSyscall = -5,
     BadHandle = -6,
     TableFull = -7,
+    BadArguments = -8,
 }
 
 impl SysError {

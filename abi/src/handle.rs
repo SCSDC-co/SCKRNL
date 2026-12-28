@@ -16,6 +16,21 @@ impl Rights {
     pub const fn contains(self, needed: Self) -> bool {
         self.0 & needed.0 == needed.0
     }
+
+    pub const fn from_bits(bits: u32) -> Option<Self> {
+        const VALID_BITS: u32 =
+            Rights::READ.0 | Rights::WRITE.0 | Rights::DUPLICATE.0 | Rights::TRANSFER.0;
+
+        if bits & !VALID_BITS != 0 {
+            None
+        } else {
+            Some(Self(bits))
+        }
+    }
+
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
 }
 
 #[repr(transparent)]
