@@ -3,7 +3,6 @@ use aarch64_cpu::registers::*;
 use abi::{SysError, Syscall};
 use alloc::sync::Arc;
 
-use crate::addrspace::AddressSpace;
 use crate::cpu::{PerCpu, with_cpu};
 use crate::exceptions::TrapFrame;
 use crate::process::Process;
@@ -503,7 +502,7 @@ pub(crate) fn with_current_process<R>(f: impl FnOnce(&Process) -> R) -> Option<R
         SCHED.with(|s| {
             s.threads[cpu.current.get().unwrap()]
                 .as_ref()
-                .unwrap()
+                .expect("user thread without a process")
                 .process
                 .clone()
         })
