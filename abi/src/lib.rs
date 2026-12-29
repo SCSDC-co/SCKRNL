@@ -66,6 +66,9 @@ sys_errors! {
     BadHandle = -6,
     TableFull = -7,
     BadArguments = -8,
+    WouldBlock = -9,
+    ChannelPeerClosed = -10,
+    BufferTooSmall = -11,
 }
 
 impl SysError {
