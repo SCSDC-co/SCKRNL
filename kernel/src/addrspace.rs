@@ -15,6 +15,13 @@ use crate::{
     },
 };
 
+#[derive(Clone, Copy)]
+enum AccessType {
+    Read,
+    Write,
+    Execute,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum UserPerms {
     R,
@@ -188,24 +195,31 @@ impl AddressSpace {
         Some(self.pages.remove(&va).unwrap())
     }
 
-    fn translate(&self, va: u64) -> Result<(*const u8, usize), SysError> {
+    fn translate(&self, va: u64, write: bool) -> Result<(*mut u8, usize), SysError> {
         if va >= USER_VA_END {
             return Err(SysError::OutOfRange);
         }
+
         let base = va & !(PAGE - 1);
         let off = (va & (PAGE - 1)) as usize;
 
         let frame = self.pages.get(&base).ok_or(SysError::NotMapped)?;
         let desc = unsafe { self.leaf_slot(base).ok_or(SysError::NotMapped)?.read() };
+
         if desc & VALID == 0 {
             return Err(SysError::NotMapped);
         }
+
         if desc & AP_USER == 0 {
             return Err(SysError::AccessDenied);
         }
 
+        if desc & AP_USER == 0 || (write && desc & AP_RO != 0) {
+            return Err(SysError::AccessDenied);
+        }
+
         let ptr = unsafe { frame.addr().to_virt::<u8>().add(off) };
-        Ok((ptr as *const u8, PAGE as usize - off))
+        Ok((ptr as *mut u8, PAGE as usize - off))
     }
 
     pub fn read_bytes(&self, va: u64, out: &mut [u8]) -> Result<(), SysError> {
@@ -218,9 +232,27 @@ impl AddressSpace {
 
         let mut done = 0;
         while done < out.len() {
-            let (src, left) = self.translate(va + done as u64)?;
+            let (src, left) = self.translate(va + done as u64, false)?;
             let n = left.min(out.len() - done);
             unsafe { core::ptr::copy_nonoverlapping(src, out[done..].as_mut_ptr(), n) };
+            done += n;
+        }
+        Ok(())
+    }
+
+    pub fn write_bytes(&self, va: u64, data: &[u8]) -> Result<(), SysError> {
+        let end = va
+            .checked_add(data.len() as u64)
+            .ok_or(SysError::OutOfRange)?;
+        if end > USER_VA_END {
+            return Err(SysError::OutOfRange);
+        }
+
+        let mut done = 0;
+        while done < data.len() {
+            let (dst, left) = self.translate(va + done as u64, true)?;
+            let n = left.min(data.len() - done);
+            unsafe { core::ptr::copy_nonoverlapping(data[done..].as_ptr(), dst, n) };
             done += n;
         }
         Ok(())
@@ -247,6 +279,64 @@ impl AddressSpace {
     pub fn activate(&self) {
         TTBR0_EL1.set(self.ttbr0());
         unsafe { asm!("isb", options(nostack)) }
+    }
+
+    pub fn check_readable(&self, va: u64, len: usize) -> Result<(), SysError> {
+        self.check_buffer(va, len, AccessType::Read)
+    }
+
+    pub fn check_writable(&self, va: u64, len: usize) -> Result<(), SysError> {
+        self.check_buffer(va, len, AccessType::Write)
+    }
+
+    pub fn check_executable(&self, va: u64, len: usize) -> Result<(), SysError> {
+        self.check_buffer(va, len, AccessType::Execute)
+    }
+
+    fn check_buffer(&self, va: u64, len: usize, access: AccessType) -> Result<(), SysError> {
+        let end = va.checked_add(len as u64).ok_or(SysError::OutOfRange)?;
+
+        if va >= USER_VA_END || end > USER_VA_END {
+            return Err(SysError::OutOfRange);
+        }
+
+        let mut current = va;
+
+        loop {
+            let base = current & !(PAGE - 1);
+
+            self.pages.get(&base).ok_or(SysError::NotMapped)?;
+
+            let desc = unsafe { self.leaf_slot(base).ok_or(SysError::NotMapped)?.read() };
+
+            if desc & VALID == 0 || desc & AP_USER == 0 {
+                return Err(SysError::AccessDenied);
+            }
+
+            match access {
+                AccessType::Read => {}
+
+                AccessType::Write => {
+                    if desc & AP_RO != 0 {
+                        return Err(SysError::AccessDenied);
+                    }
+                }
+
+                AccessType::Execute => {
+                    if desc & UXN != 0 {
+                        return Err(SysError::AccessDenied);
+                    }
+                }
+            }
+
+            if current >= end || end == current {
+                break;
+            }
+
+            current = (base + PAGE).min(end);
+        }
+
+        Ok(())
     }
 }
 

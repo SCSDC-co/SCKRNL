@@ -95,8 +95,51 @@ pub fn close_handle(handle: Handle) -> Result<(), SysError> {
     Ok(())
 }
 
+pub fn create_channel(rights_a: Rights, rights_b: Rights) -> Result<(Handle, Handle), SysError> {
+    let bits_a = rights_a.bits();
+    let bits_b = rights_b.bits();
+
+    let result = unsafe {
+        raw::syscall::<{ Syscall::ChannelCreate as u16 }>(bits_a as u64, bits_b as u64, 0, 0, 0, 0)?
+    };
+
+    let ha = Handle::from_raw(result as u32);
+    let hb = Handle::from_raw((result >> 32) as u32);
+
+    Ok((ha, hb))
+}
+
+pub fn channel_send(handle: Handle, data: &[u8]) -> Result<(), SysError> {
+    unsafe {
+        raw::syscall::<{ Syscall::ChannelSend as u16 }>(
+            handle.raw() as u64,
+            data.as_ptr() as u64,
+            data.len() as u64,
+            0,
+            0,
+            0,
+        )?;
+    }
+    Ok(())
+}
+
+pub fn channel_receive(handle: Handle, buf: &mut [u8]) -> Result<usize, SysError> {
+    let copied = unsafe {
+        raw::syscall::<{ Syscall::ChannelReceive as u16 }>(
+            handle.raw() as u64,
+            buf.as_mut_ptr() as u64,
+            buf.len() as u64,
+            0,
+            0,
+            0,
+        )?
+    };
+
+    Ok(copied as usize)
+}
+
+#[cfg_attr(feature = "panic_handler", panic_handler)]
 #[cfg(feature = "panic_handler")]
-#[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
     if !PANICKING.swap(true, Ordering::AcqRel) {
         println!("USERSPACE CRASH!\nInfo: {info}");

@@ -3,6 +3,7 @@
 pub mod handle;
 
 pub const DEBUG_WRITE_MAX: usize = 256;
+pub const CHANNEL_MAX_MSG_BYTES: usize = 4096;
 
 macro_rules! sys_errors {
     ($($name:ident = $value:literal,)*) => {
@@ -55,6 +56,9 @@ syscalls!(
     DebugWrite = 4,
     HandleDuplicate = 5,
     HandleClose = 6,
+    ChannelCreate = 7,
+    ChannelSend = 8,
+    ChannelReceive = 9,
 );
 
 sys_errors! {
@@ -69,6 +73,7 @@ sys_errors! {
     WouldBlock = -9,
     ChannelPeerClosed = -10,
     BufferTooSmall = -11,
+    OutOfMemory = -12,
 }
 
 impl SysError {

@@ -1,9 +1,16 @@
 use abi::{
-    DEBUG_WRITE_MAX, SysError, Syscall,
+    CHANNEL_MAX_MSG_BYTES, DEBUG_WRITE_MAX, SysError, Syscall,
     handle::{Handle, Rights},
 };
+use alloc::vec::Vec;
 
-use crate::{exceptions::TrapFrame, print, sched};
+use crate::{
+    channel::{ChannelEnd, current_channel},
+    exceptions::TrapFrame,
+    print,
+    process::KernelObject,
+    sched::{self, with_current_process},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Access {
@@ -48,6 +55,9 @@ fn entry(id: Syscall) -> (Access, Handler) {
         Syscall::DebugWrite => (Access::UserOnly, debug_write),
         Syscall::HandleDuplicate => (Access::UserOnly, sys_duplicate_handle),
         Syscall::HandleClose => (Access::UserOnly, sys_close_handle),
+        Syscall::ChannelCreate => (Access::UserOnly, sys_channel_create),
+        Syscall::ChannelSend => (Access::UserOnly, sys_channel_send),
+        Syscall::ChannelReceive => (Access::UserOnly, sys_channel_receive),
     }
 }
 
@@ -116,6 +126,80 @@ fn sys_close_handle(frame: &mut TrapFrame) -> Result<*mut TrapFrame, SysError> {
         .unwrap()?;
 
     frame.x[0] = 0;
+
+    Ok(frame)
+}
+
+fn sys_channel_create(frame: &mut TrapFrame) -> Result<*mut TrapFrame, SysError> {
+    let bits = u32::try_from(frame.x[0]).map_err(|_| SysError::BadArguments)?;
+    let rights_a = Rights::from_bits(bits).ok_or(SysError::BadArguments)?;
+
+    let bits = u32::try_from(frame.x[1]).map_err(|_| SysError::BadArguments)?;
+    let rights_b = Rights::from_bits(bits).ok_or(SysError::BadArguments)?;
+
+    let (a, b) = ChannelEnd::new_pair();
+
+    let (ha, hb) = sched::with_current_process(|proc| {
+        proc.with_handle_table(|table| {
+            let ha = table.insert(KernelObject::Channel(a), rights_a)?;
+            match table.insert(KernelObject::Channel(b), rights_b) {
+                Ok(hb) => Ok((ha, hb)),
+                Err(e) => {
+                    let _ = table.remove(ha);
+                    Err(e)
+                }
+            }
+        })
+    })
+    .expect("user thread without a process")?;
+
+    frame.x[0] = ha.raw() as u64 | ((hb.raw() as u64) << 32);
+
+    Ok(frame)
+}
+
+fn sys_channel_send(frame: &mut TrapFrame) -> Result<*mut TrapFrame, SysError> {
+    let len = frame.x[2] as usize;
+    if len > CHANNEL_MAX_MSG_BYTES {
+        return Err(SysError::BadArguments);
+    }
+
+    let end = current_channel(frame.x[0], Rights::WRITE)?;
+
+    let mut data = Vec::new();
+
+    data.try_reserve_exact(len)
+        .map_err(|_| SysError::OutOfMemory)?;
+
+    data.resize(len, 0);
+
+    sched::with_current_process(|proc| {
+        proc.with_space(|space| space.read_bytes(frame.x[1], &mut data))
+    })
+    .expect("user thread without a process")?;
+
+    end.send(data)?;
+
+    frame.x[0] = 0;
+
+    Ok(frame)
+}
+
+fn sys_channel_receive(frame: &mut TrapFrame) -> Result<*mut TrapFrame, SysError> {
+    let len = (frame.x[2] as usize).min(CHANNEL_MAX_MSG_BYTES);
+    let va = frame.x[1];
+
+    let end = current_channel(frame.x[0], Rights::READ)?;
+
+    with_current_process(|p| p.with_space(|s| s.check_writable(va, len)))
+        .expect("user thread without process")?;
+
+    let msg = end.recv(len)?;
+
+    with_current_process(|p| p.with_space(|s| s.write_bytes(va, msg.as_slice())))
+        .expect("user thread without a process")?;
+
+    frame.x[0] = msg.len() as u64;
 
     Ok(frame)
 }

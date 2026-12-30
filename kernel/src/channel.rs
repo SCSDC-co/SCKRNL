@@ -1,8 +1,11 @@
-use abi::SysError;
+use abi::{
+    SysError,
+    handle::{Handle, Rights},
+};
 use alloc::{sync::Arc, vec::Vec};
 use kcore::channel::ChannelState;
 
-use crate::sync::IrqLock;
+use crate::{process::KernelObject, sched, sync::IrqLock};
 
 struct Channel {
     state: IrqLock<ChannelState>,
@@ -51,4 +54,16 @@ impl Drop for ChannelEnd {
     fn drop(&mut self) {
         self.channel.state.with(|s| s.close(self.side))
     }
+}
+
+pub fn current_channel(raw: u64, needed: Rights) -> Result<Arc<ChannelEnd>, SysError> {
+    let handle_raw = u32::try_from(raw).map_err(|_| SysError::BadHandle)?;
+    let handle = Handle::from_raw(handle_raw);
+
+    sched::with_current_process(|proc| {
+        proc.with_handle_table(|table| match table.get(handle, needed)? {
+            KernelObject::Channel(end) => Ok::<_, SysError>(end.clone()),
+        })
+    })
+    .expect("user thread without a process")
 }
