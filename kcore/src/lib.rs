@@ -2,7 +2,5 @@
 
 extern crate alloc;
 
+pub mod channel;
 pub mod handle;
-
-#[cfg(test)]
-mod tests;

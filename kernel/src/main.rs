@@ -25,6 +25,7 @@ use alloc::vec::Vec;
 
 mod addrspace;
 mod asid_allocator;
+mod channel;
 mod console;
 mod cpu;
 mod exceptions;

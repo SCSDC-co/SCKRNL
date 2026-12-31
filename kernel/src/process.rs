@@ -3,14 +3,17 @@ use core::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+use alloc::sync::Arc;
 use kcore::handle::HandleTable;
 
-use crate::{addrspace::AddressSpace, sync::IrqLock};
+use crate::{addrspace::AddressSpace, channel::ChannelEnd, sync::IrqLock};
 
 static NEXT_PID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone)]
-pub enum KernelObject {}
+pub enum KernelObject {
+    Channel(Arc<ChannelEnd>),
+}
 
 pub struct Process {
     id: u64,
