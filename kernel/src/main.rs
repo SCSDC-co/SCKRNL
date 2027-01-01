@@ -440,12 +440,12 @@ pub extern "C" fn kmain(dtb_ptr: u64) -> ! {
     sched::init();
 
     #[cfg(feature = "sched-tests")]
-    sched::spawn(sched_tests::run, 0).expect("could not spawn test runner");
+    sched::spawn(sched_tests::run, 0, 0).expect("could not spawn test runner");
 
     sched::dump();
 
     #[cfg(all(not(feature = "sched-tests"), not(feature = "el0-userprog")))]
-    sched::spawn(spawner_thread, 10).expect("Could not spawn spawner thread");
+    sched::spawn(spawner_thread, 10, 0).expect("Could not spawn spawner thread");
 
     cpu::allocate_stacks();
     mmu::publish_for_secondaries();
@@ -472,7 +472,7 @@ pub extern "C" fn kmain(dtb_ptr: u64) -> ! {
 
     #[cfg(feature = "el0-userprog")]
     for i in 0..9 {
-        userprog::spawn(i);
+        userprog::spawn(i, 0);
     }
 
     READY.store(true, Ordering::Release);
@@ -480,7 +480,7 @@ pub extern "C" fn kmain(dtb_ptr: u64) -> ! {
     sched::timer_enable();
     unsafe { asm!("msr daifclr, #2", options(nostack, preserves_flags)) };
 
-    idle(0);
+    idle(0, 0);
 
     println!("\nShutting down");
 
@@ -498,17 +498,17 @@ pub extern "C" fn secondary_kmain() -> ! {
     sched::timer_enable();
     unsafe { asm!("msr daifclr, #2", options(nostack, preserves_flags)) };
 
-    idle(0)
+    idle(0, 0)
 }
 
-extern "C" fn spawner_thread(num: u64) {
-    sched::spawn(test_thread, 1).expect("Could not spawn test thread");
+extern "C" fn spawner_thread(num: u64, _: u64) {
+    sched::spawn(test_thread, 1, 0).expect("Could not spawn test thread");
     for _ in 0..num {
-        sched::spawn(test_thread, 0).expect("Could not spawn test thread");
+        sched::spawn(test_thread, 0, 0).expect("Could not spawn test thread");
     }
 }
 
-extern "C" fn test_thread(num: u64) {
+extern "C" fn test_thread(num: u64, _: u64) {
     write_sys!(
         "TPIDR_EL0",
         with_cpu(|cpu| cpu.current.get().unwrap()) as u64

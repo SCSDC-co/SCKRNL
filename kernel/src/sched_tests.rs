@@ -54,7 +54,7 @@ fn log(tag: u8) {
     }
 }
 
-extern "C" fn yielder(tag: u64) {
+extern "C" fn yielder(tag: u64, _: u64) {
     for _ in 0..16 {
         // IRQs stay masked from the log write through the yield, so a timer
         // tick cannot reorder the two threads; only the yields do.
@@ -70,8 +70,8 @@ fn test_yield_alternation() {
     {
         // Spawn both with IRQs masked so neither can start before the other exists.
         let _g = IrqGuard::new();
-        sched::spawn(yielder, 1).expect("spawn A");
-        sched::spawn(yielder, 2).expect("spawn B");
+        sched::spawn(yielder, 1, 0).expect("spawn A");
+        sched::spawn(yielder, 2, 0).expect("spawn B");
     }
     wait(100);
 
@@ -96,7 +96,7 @@ static WAKE_N: AtomicUsize = AtomicUsize::new(0);
 static WAKE_ORDER: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 static WAKE_MS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
-extern "C" fn sleeper(ms: u64) {
+extern "C" fn sleeper(ms: u64, _: u64) {
     let start = CNTPCT_EL0.get();
     wait(ms);
     let took = elapsed_ms(start);
@@ -111,7 +111,7 @@ fn test_sleep_order() {
     println!("[sleep order and accuracy]");
     WAKE_N.store(0, Ordering::SeqCst);
     for ms in [150u64, 50, 100] {
-        sched::spawn(sleeper, ms).expect("spawn sleeper");
+        sched::spawn(sleeper, ms, 0).expect("spawn sleeper");
     }
     wait(400);
 
@@ -144,7 +144,7 @@ fn test_sleep_order() {
 
 static CONSUMED: AtomicUsize = AtomicUsize::new(0);
 
-extern "C" fn consumer(n: u64) {
+extern "C" fn consumer(n: u64, _: u64) {
     for _ in 0..n {
         sched::wait_for_wake();
         CONSUMED.fetch_add(1, Ordering::SeqCst);
@@ -155,7 +155,7 @@ fn test_wait_wake() {
     println!("[wait / wake]");
     const N: u64 = 20;
     CONSUMED.store(0, Ordering::SeqCst);
-    let id = sched::spawn(consumer, N).expect("spawn consumer");
+    let id = sched::spawn(consumer, N, 0).expect("spawn consumer");
     wait(10); // let it reach wait_for_wake()
     for _ in 0..N {
         sched::wake_thread(id); // asserts the target is waiting
@@ -175,7 +175,7 @@ fn test_wait_wake() {
 static STOP: AtomicBool = AtomicBool::new(false);
 static SPIN: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
-extern "C" fn spinner(i: u64) {
+extern "C" fn spinner(i: u64, _: u64) {
     while !STOP.load(Ordering::Relaxed) {
         SPIN[i as usize].fetch_add(1, Ordering::Relaxed);
     }
@@ -188,7 +188,7 @@ fn test_preemption() {
         c.store(0, Ordering::SeqCst);
     }
     for i in 0..3u64 {
-        sched::spawn(spinner, i).expect("spawn spinner");
+        sched::spawn(spinner, i, 0).expect("spawn spinner");
     }
     wait(1000);
 
@@ -211,7 +211,7 @@ fn test_preemption() {
 //    back (free-frame count returns to its baseline).
 // ---------------------------------------------------------------------------
 
-extern "C" fn noop(_: u64) {}
+extern "C" fn noop(_: u64, _: u64) {}
 
 fn test_churn() {
     println!("[spawn / exit churn]");
@@ -221,7 +221,7 @@ fn test_churn() {
     let mut spawned = 0;
     for i in 0..100u64 {
         let mut tries = 0;
-        while sched::spawn(noop, i).is_err() {
+        while sched::spawn(noop, i, 0).is_err() {
             tries += 1;
             if tries > 500 {
                 break; // ~2.5 s without room: a real failure
@@ -245,7 +245,7 @@ fn test_churn() {
 
 // ---------------------------------------------------------------------------
 
-pub extern "C" fn run(_: u64) {
+pub extern "C" fn run(_: u64, _: u64) {
     println!("== scheduler tests ==");
     settle();
 

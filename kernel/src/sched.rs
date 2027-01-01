@@ -102,7 +102,7 @@ impl Sched {
         });
 
         let reaper =
-            Thread::new(special_threads::reaper, 0).expect("Could not spawn reaper thread");
+            Thread::new(special_threads::reaper, 0, 0).expect("Could not spawn reaper thread");
         self.reaper = self
             .insert(reaper)
             .expect("Could not insert reaper thread into scheduler");
@@ -371,8 +371,8 @@ fn reap_all() -> usize {
     n
 }
 
-fn try_spawn(entry: extern "C" fn(u64), arg: u64) -> Result<usize, SpawnError> {
-    let thread = Thread::new(entry, arg).map_err(|_| SpawnError::OutOfMemory)?;
+fn try_spawn(entry: extern "C" fn(u64, u64), arg0: u64, arg1: u64) -> Result<usize, SpawnError> {
+    let thread = Thread::new(entry, arg0, arg1).map_err(|_| SpawnError::OutOfMemory)?;
     match SCHED.with(|s| s.insert(thread)) {
         Ok(id) => Ok(id),
         Err(thread) => {
@@ -382,13 +382,13 @@ fn try_spawn(entry: extern "C" fn(u64), arg: u64) -> Result<usize, SpawnError> {
     }
 }
 
-pub fn spawn(entry: extern "C" fn(u64), arg: u64) -> Result<usize, SpawnError> {
-    match try_spawn(entry, arg) {
+pub fn spawn(entry: extern "C" fn(u64, u64), arg0: u64, arg1: u64) -> Result<usize, SpawnError> {
+    match try_spawn(entry, arg0, arg1) {
         Err(e) => {
             if reap_all() == 0 {
                 return Err(e);
             }
-            try_spawn(entry, arg)
+            try_spawn(entry, arg0, arg1)
         }
         ok => ok,
     }
@@ -398,12 +398,14 @@ fn try_spawn_user(
     process: Arc<Process>,
     entry: u64,
     sp: u64,
-    arg: u64,
+    arg0: u64,
+    arg1: u64,
 ) -> Result<usize, UserSpawnError> {
-    let thread = Thread::new_user(process, entry, sp, arg).map_err(|err| UserSpawnError {
-        error: SpawnError::OutOfMemory,
-        process: err.process,
-    })?;
+    let thread =
+        Thread::new_user(process, entry, sp, arg0, arg1).map_err(|err| UserSpawnError {
+            error: SpawnError::OutOfMemory,
+            process: err.process,
+        })?;
     match SCHED.with(|s| s.insert(thread)) {
         Ok(id) => Ok(id),
         Err(thread) => {
@@ -420,15 +422,15 @@ pub fn spawn_user(
     process: Arc<Process>,
     entry: u64,
     sp: u64,
-    arg: u64,
+    arg0: u64,
+    arg1: u64,
 ) -> Result<usize, UserSpawnError> {
-    match try_spawn_user(process, entry, sp, arg) {
+    match try_spawn_user(process, entry, sp, arg0, arg1) {
         Err(e) => {
             if reap_all() == 0 {
                 return Err(e);
             }
-
-            try_spawn_user(e.process, entry, sp, arg)
+            try_spawn_user(e.process, entry, sp, arg0, arg1)
         }
         ok => ok,
     }

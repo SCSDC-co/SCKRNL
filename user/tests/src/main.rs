@@ -28,7 +28,7 @@ static ATOMIC: AtomicU64 = AtomicU64::new(MAGIC);
 
 entry!(main);
 
-fn main(arg: u64) {
+fn main(arg: u64, _: u64) {
     wait(arg * 10);
     match arg {
         0 => ok_tests(),

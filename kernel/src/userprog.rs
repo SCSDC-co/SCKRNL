@@ -42,7 +42,7 @@ fn load_segment(
         .unwrap_or_else(|err| panic!("Could not load user segment at {offset:#x}: {err:?}"));
 }
 
-pub fn spawn(arg: u64) {
+pub fn spawn(arg0: u64, arg1: u64) {
     let (text_len, rodata_len) = (header(0), header(1));
     let (data_file_len, data_mem_len) = (header(2), header(3));
 
@@ -73,7 +73,7 @@ pub fn spawn(arg: u64) {
 
     let proc = Arc::new(Process::new(space));
 
-    match sched::spawn_user(proc, USER_TEXT, USER_VA_END, arg) {
+    match sched::spawn_user(proc, USER_TEXT, USER_VA_END, arg0, arg1) {
         Ok(id) => println!("Spawned user program as thread {id}"),
         Err(err) => panic!("Could not spawn user thread: {:?}", err.error),
     }

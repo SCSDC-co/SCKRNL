@@ -87,7 +87,11 @@ pub struct Thread {
 }
 
 impl Thread {
-    pub fn new(entry: extern "C" fn(u64), arg: u64) -> Result<Thread, ThreadCreateError> {
+    pub fn new(
+        entry: extern "C" fn(u64, u64),
+        arg0: u64,
+        arg1: u64,
+    ) -> Result<Thread, ThreadCreateError> {
         let stack = Stack::new().ok_or(ThreadCreateError::AllocationFailed)?;
         debug_assert!(stack.head() % 16 == 0);
 
@@ -95,7 +99,7 @@ impl Thread {
 
         unsafe {
             #[allow(function_casts_as_integer)]
-            frame.write(TrapFrame::new(entry as u64, arg, thread_exit as u64));
+            frame.write(TrapFrame::new(entry as u64, arg0, arg1, thread_exit as u64));
         }
 
         let saved_frame = unsafe { FramePtr::from_raw(frame) };
@@ -130,7 +134,8 @@ impl Thread {
         process: Arc<Process>,
         entry: u64,
         sp: u64,
-        arg: u64,
+        arg0: u64,
+        arg1: u64,
     ) -> Result<Thread, UserThreadCreateError> {
         let Some(kernel_stack) = Stack::new() else {
             return Err(UserThreadCreateError {
@@ -142,7 +147,7 @@ impl Thread {
         let frame = (kernel_stack.head() - size_of::<TrapFrame>() as u64) as *mut TrapFrame;
 
         unsafe {
-            frame.write(TrapFrame::new_user(entry, sp, arg));
+            frame.write(TrapFrame::new_user(entry, sp, arg0, arg1));
         }
 
         let saved_frame = unsafe { FramePtr::from_raw(frame) };

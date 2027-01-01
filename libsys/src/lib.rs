@@ -21,9 +21,9 @@ macro_rules! entry {
     ($main:path) => {
         #[unsafe(no_mangle)]
         #[unsafe(link_section = ".text.start")]
-        pub extern "C" fn _start(arg: u64) -> ! {
-            let main: fn(u64) = $main;
-            main(arg);
+        pub extern "C" fn _start(arg0: u64, arg1: u64) -> ! {
+            let main: fn(u64, u64) = $main;
+            main(arg0, arg1);
             $crate::exit()
         }
     };

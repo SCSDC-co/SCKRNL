@@ -22,10 +22,11 @@ pub struct TrapFrame {
 }
 
 impl TrapFrame {
-    pub fn new(start_address: u64, arg: u64, exit_address: u64) -> TrapFrame {
+    pub fn new(start_address: u64, arg0: u64, arg1: u64, exit_address: u64) -> TrapFrame {
         let mut regs: [u64; 31] = [0; 31];
 
-        regs[0] = arg;
+        regs[0] = arg0;
+        regs[1] = arg1;
         regs[30] = exit_address;
 
         TrapFrame {
@@ -40,9 +41,10 @@ impl TrapFrame {
         }
     }
 
-    pub fn new_user(entry: u64, el0_sp: u64, arg: u64) -> TrapFrame {
+    pub fn new_user(entry: u64, el0_sp: u64, arg0: u64, arg1: u64) -> TrapFrame {
         let mut regs = [0u64; 31];
-        regs[0] = arg;
+        regs[0] = arg0;
+        regs[1] = arg1;
 
         TrapFrame {
             x: regs,
