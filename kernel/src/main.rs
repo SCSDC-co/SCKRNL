@@ -471,7 +471,7 @@ pub extern "C" fn kmain(dtb_ptr: u64) -> ! {
     println!("Done initializing secondaries.");
 
     #[cfg(feature = "el0-userprog")]
-    for i in 0..8 {
+    for i in 0..9 {
         userprog::spawn(i);
     }
 

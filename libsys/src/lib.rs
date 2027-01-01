@@ -95,7 +95,7 @@ pub fn close_handle(handle: Handle) -> Result<(), SysError> {
     Ok(())
 }
 
-pub fn create_channel(rights_a: Rights, rights_b: Rights) -> Result<(Handle, Handle), SysError> {
+pub fn channel_create(rights_a: Rights, rights_b: Rights) -> Result<(Handle, Handle), SysError> {
     let bits_a = rights_a.bits();
     let bits_b = rights_b.bits();
 
