@@ -1,6 +1,8 @@
 #![no_std]
 #![no_main]
 
+mod channels;
+
 use core::{
     arch::asm,
     sync::atomic::{AtomicU64, Ordering},
@@ -37,6 +39,7 @@ fn main(arg: u64) {
         5 => cntcvct_test(),
         6 => pmccntr_test(),
         7 => handle_error_tests(),
+        8 => channels::channel_tests(),
 
         _ => panic!("Unknown test: {arg}"),
     }
